@@ -373,6 +373,12 @@ impl PassRecord {
 /// What the driver gives for a format's name: its own format, and the directory made for that alone, to remove once the run holds it.  `crates/rstex/src/autofmt.rs`.
 pub type OwnFormat = fn(&[u8]) -> Option<(Vec<u8>, Option<Vec<u8>>)>;
 
+/// What `World::keep_output` saw of a file that the job then makes anew: its bytes, `None` if it was not there, or the file itself under another name.
+pub enum Kept {
+    Bytes(Option<Vec<u8>>),
+    Aside(Vec<u8>),
+}
+
 /// The only path to the operating system.
 #[derive(Default)]
 pub struct World {
@@ -382,7 +388,7 @@ pub struct World {
     /// A command has run or the terminal was read: this run cannot be done over.
     pub done_once: bool,
     /// What each file that the job opened for writing held before, `None` if there was none, while `\\tikzcd` is armed: a second run has to find it.
-    pub kept_outputs: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    pub kept_outputs: Vec<(Vec<u8>, Kept)>,
     /// True while a checkpoint may yet be taken: only then is anything kept.
     pub recording: bool,
     pub log: Vec<Observation>,
@@ -1395,9 +1401,24 @@ impl World {
 
     /// `path` is about to be opened for writing.
     pub(crate) fn keep_output(&mut self, path: &[u8]) {
+        crate::checkpoint::told_own(path);
         if !self.kept_outputs.iter().any(|k| k.0 == path) {
             let old = std::fs::read(path_of(path)).ok();
-            self.kept_outputs.push((path.to_vec(), old));
+            self.kept_outputs.push((path.to_vec(), Kept::Bytes(old)));
+        }
+    }
+
+    /// `keep_output` for a file that is about to be made anew and is large, the PDF: it is put aside under the name `aside`, on the same file system if that can be, and comes back by
+    /// its name, with nothing of it read or written.  Where it cannot be moved it is read.
+    pub(crate) fn keep_output_aside(&mut self, path: &[u8], aside: &[u8]) {
+        crate::checkpoint::told_own(path);
+        if self.kept_outputs.iter().any(|k| k.0 == path) {
+            return;
+        }
+        if std::fs::rename(path_of(path), path_of(aside)).is_ok() {
+            self.kept_outputs.push((path.to_vec(), Kept::Aside(aside.to_vec())));
+        } else {
+            self.keep_output(path);
         }
     }
 
@@ -1406,8 +1427,9 @@ impl World {
         // The last first: the same file by another spelling then ends as it was first seen.
         for (path, old) in core::mem::take(&mut self.kept_outputs).into_iter().rev() {
             let _ = match old {
-                Some(bytes) => std::fs::write(path_of(&path), bytes),
-                None => std::fs::remove_file(path_of(&path)),
+                Kept::Bytes(Some(bytes)) => std::fs::write(path_of(&path), bytes),
+                Kept::Bytes(None) => std::fs::remove_file(path_of(&path)),
+                Kept::Aside(aside) => std::fs::rename(path_of(&aside), path_of(&path)),
             };
         }
     }

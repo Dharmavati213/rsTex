@@ -1764,7 +1764,7 @@ impl Tex {
             }
         }
         for (p, s) in &meta.databases {
-            if platform::file_stat(p) != *s {
+            if told_stat(p) != *s {
                 return Err(format!("the database {}", String::from_utf8_lossy(p)));
             }
         }
@@ -1777,6 +1777,7 @@ impl Tex {
         let mut kept: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
         // The same question gets the same answer within one validation, and a preamble asks many twice: \IfFileExists, then \input.
         let mut asked: std::collections::HashMap<(&[u8], i32, bool), Option<Vec<u8>>> = std::collections::HashMap::new();
+        let recorder = self.host.world.recorder_enabled;
         let mut read: std::collections::HashSet<(&[u8], u64, Option<u64>)> = std::collections::HashSet::new();
         for o in &meta.log {
             match o {
@@ -1785,7 +1786,7 @@ impl Tex {
                     _ => return Err("the log and the files it wrote do not agree".to_string()),
                 },
                 Observation::Lookup { name, format, must_exist, found } => {
-                    let now = asked.entry((&name[..], *format, *must_exist)).or_insert_with(|| rstex_kpse::find_file(name, *format, *must_exist));
+                    let now = asked.entry((&name[..], *format, *must_exist)).or_insert_with(|| told_find(name, *format, *must_exist, recorder));
                     if *now != *found {
                         return Err(format!("lookup of {}", String::from_utf8_lossy(name)));
                     }
@@ -1797,7 +1798,7 @@ impl Tex {
                     }
                 }
                 Observation::Stat { path, stat, size_only } => {
-                    let now = platform::file_stat(path);
+                    let now = told_stat(path);
                     let same = match own_bytes(&own, path) {
                         // The run's own file has its own size, which is what it has to have seen.
                         Some(bytes) if *size_only => stat.as_ref().map(|s| s.size) == Some(bytes.len() as u64),
@@ -2086,6 +2087,78 @@ fn checkpoint_read_header(f: &mut std::fs::File) -> Option<(usize, u64, u64, u64
     Some((meta_len as usize, image_len, meta_hash, image_hash))
 }
 
+/// What this job has been told of the world while it held a checkpoint and a chain against it.  A rejoin runs the job again in this process, `checkpoint/pages/rejoin.rs`, and that run
+/// asks the same of the same files a moment later: it is told what the run before it was told.  The two are one run of the document, which reads a file once, and what the first run
+/// wrote over has been put back before the second begins.  A file the job writes is asked of the disk each time all the same, and so is everything in a run that is the job's first.
+#[derive(Default)]
+struct Told {
+    /// A run of this job has gone before.
+    again: bool,
+    stats: std::collections::HashMap<Vec<u8>, Option<FileStat>>,
+    /// The sum of all of a file, as it was read.
+    whole: std::collections::HashMap<Vec<u8>, u64>,
+    found: std::collections::HashMap<(Vec<u8>, i32, bool), Option<Vec<u8>>>,
+    own: std::collections::HashSet<Vec<u8>>,
+}
+
+static TOLD: std::sync::Mutex<Option<Told>> = std::sync::Mutex::new(None);
+
+fn told<R>(f: impl FnOnce(&mut Told) -> R) -> R {
+    let mut guard = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(Told::default))
+}
+
+/// The run that follows is of the same job.
+pub(crate) fn told_again() {
+    told(|t| t.again = true);
+}
+
+/// The job writes this file.
+pub(crate) fn told_own(path: &[u8]) {
+    told(|t| {
+        t.own.insert(path_norm(path).to_vec());
+    });
+}
+
+/// `platform::file_stat`, for a question a checkpoint or a chain asks.
+pub(crate) fn told_stat(path: &[u8]) -> Option<FileStat> {
+    told(|t| {
+        if t.again && !t.own.contains(path_norm(path)) {
+            if let Some(s) = t.stats.get(path) {
+                return s.clone();
+            }
+        }
+        let s = platform::file_stat(path);
+        t.stats.insert(path.to_vec(), s.clone());
+        s
+    })
+}
+
+/// `rstex_kpse::find_file`, for such a question.  Not from here under `-recorder`: a lookup may make kpathsea read a file of its own, which the `.fls` names where that happens.
+pub(crate) fn told_find(name: &[u8], format: i32, must_exist: bool, recorder: bool) -> Option<Vec<u8>> {
+    let key = (name.to_vec(), format, must_exist);
+    if !recorder {
+        if let Some(found) = told(|t| if t.again { t.found.get(&key).cloned() } else { None }) {
+            return found;
+        }
+    }
+    let found = rstex_kpse::find_file(name, format, must_exist);
+    told(|t| t.found.insert(key, found.clone()));
+    found
+}
+
+/// The sum of all of a file, if a run of this job before this one read it.
+pub(crate) fn told_whole(path: &[u8]) -> Option<u64> {
+    told(|t| if t.again && !t.own.contains(path_norm(path)) { t.whole.get(path).copied() } else { None })
+}
+
+/// It has been read, and this is its sum.
+pub(crate) fn tell_whole(path: &[u8], sum: u64) {
+    told(|t| {
+        t.whole.insert(path.to_vec(), sum);
+    });
+}
+
 /// Would this read get the same answer?  A file in a tree goes by its stat where that sees every change, and a project file by its
 /// content; a file that was only partly read when the checkpoint was taken, by what was read of it.
 fn checkpoint_read_holds(path: &[u8], stat: &Option<FileStat>, hash: u64, prefix: Option<u64>, kind: ReadKind, kept: &mut Vec<(Vec<u8>, Vec<u8>)>) -> bool {
@@ -2097,12 +2170,15 @@ fn checkpoint_read_holds(path: &[u8], stat: &Option<FileStat>, hash: u64, prefix
             Ok(m) => m.is_dir() || std::fs::File::open(&p).is_err(),
         };
     };
-    let now = platform::file_stat(path);
+    let now = told_stat(path);
     if prefix.is_none() {
         match kind {
             ReadKind::Format => return now == *stat,
             ReadKind::Tds if platform::STAT_SEES_CONTENT && now == *stat => return true,
             _ => {}
+        }
+        if let Some(sum) = told_whole(path) {
+            return sum == hash;
         }
     }
     let Ok(data) = std::fs::read(&p) else { return false };
@@ -2115,7 +2191,11 @@ fn checkpoint_read_holds(path: &[u8], stat: &Option<FileStat>, hash: u64, prefix
             }
             holds
         }
-        None => xxh64(&data, 0) == hash,
+        None => {
+            let sum = xxh64(&data, 0);
+            tell_whole(path, sum);
+            sum == hash
+        }
     }
 }
 

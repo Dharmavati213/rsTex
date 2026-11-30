@@ -48,6 +48,8 @@ const LOCK_FILE: &[u8] = b"/lock";
 const LENGTH_FILE: &[u8] = b"/length";
 /// There if the last run that went on from a record came to a rejoin.
 const REJOINED_FILE: &[u8] = b"/rejoined";
+/// The last run's PDF while a run that may come to a rejoin has a new one in its place: `World::keep_output_aside`.
+const KEPT_PDF: &[u8] = b"/kept.pdf";
 /// A record every so many pages at least, and for a long document no more than about so many records: one a page took 1231 MB and 3.8 to 8.8% more instructions on a book of a thousand pages, against 0.7 to 1.2% at this spacing.
 const MIN_SPACING: i32 = 4;
 const MOST_RECORDS: i32 = 64;
@@ -514,7 +516,7 @@ fn chain_wipe_but(dir: &[u8], keep: Option<u32>) {
     for e in rd.flatten() {
         let name = e.file_name();
         let name = name.as_encoded_bytes();
-        if name != &LOCK_FILE[1..] && name != &LENGTH_FILE[1..] && kept.as_ref().is_none_or(|k| name != k.as_bytes()) && (keep.is_none() || name != &REJOINED_FILE[1..]) {
+        if name != &LOCK_FILE[1..] && name != &LENGTH_FILE[1..] && name != &KEPT_PDF[1..] && kept.as_ref().is_none_or(|k| name != k.as_bytes()) && (keep.is_none() || name != &REJOINED_FILE[1..]) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -1761,14 +1763,22 @@ fn read_answer(path: &[u8], stat: &Option<FileStat>, hash: u64, kind: ReadKind) 
     if stat.is_none() {
         return (checkpoint_read_holds(path, stat, hash, None, kind, &mut Vec::new()), None);
     }
-    let now = platform::file_stat(path);
+    let now = told_stat(path);
     match kind {
         ReadKind::Format => return (now == *stat, None),
         ReadKind::Tds if platform::STAT_SEES_CONTENT && now == *stat => return (true, None),
         _ => {}
     }
+    // The run before this one of the same job read it, and it was what the record read: the bytes are then of no use to anyone.
+    if told_whole(path) == Some(hash) {
+        return (true, None);
+    }
     match std::fs::read(&p) {
-        Ok(data) => (xxh64(&data, 0) == hash, Some(data)),
+        Ok(data) => {
+            let sum = xxh64(&data, 0);
+            tell_whole(path, sum);
+            (sum == hash, Some(data))
+        }
         Err(_) => (false, None),
     }
 }
@@ -1876,6 +1886,7 @@ impl Tex {
         let mut own: Vec<(&[u8], OwnFile)> = meta.closed.iter().enumerate().map(|(j, c)| (path_norm(&c.0), OwnFile::Preamble(j))).collect();
         let mut open_at_preamble: Vec<(&[u8], &[u8])> = meta.outputs.iter().map(|o| (path_norm(&o.1), &o.2[..])).collect();
         let mut asked: HashMap<(Vec<u8>, i32, bool), Option<Vec<u8>>> = HashMap::new();
+        let recorder = self.host.world.recorder_enabled;
         let mut read: HashMap<(Vec<u8>, u64), bool> = HashMap::new();
         let mut hashed_to: HashMap<(i32, u64), usize> = HashMap::new();
         let mut good = 0;
@@ -1904,7 +1915,7 @@ impl Tex {
                         own.push((n, OwnFile::Stream { prefix, rec: r, id: c.1, len: c.2 }));
                     }
                     Observation::Lookup { name, format, must_exist, found } => {
-                        let now = asked.entry((name.clone(), *format, *must_exist)).or_insert_with(|| rstex_kpse::find_file(name, *format, *must_exist));
+                        let now = asked.entry((name.clone(), *format, *must_exist)).or_insert_with(|| told_find(name, *format, *must_exist, recorder));
                         holds = *now == *found;
                     }
                     Observation::Env { name, value, cnf } => {
@@ -1916,7 +1927,7 @@ impl Tex {
                         holds = match mine {
                             Some(e) if *size_only => stat.as_ref().map(|s| s.size) == Some(e.1.len(meta)),
                             _ => {
-                                let now = platform::file_stat(path);
+                                let now = told_stat(path);
                                 if *size_only { now.as_ref().map(|s| s.size) == stat.as_ref().map(|s| s.size) } else { now == *stat }
                             }
                         };
@@ -2183,6 +2194,12 @@ impl Tex {
         // Then the disk.  What these files hold now is what the job found, and what `native_restart` has to give back to a run from the start: the partial `.aux` of this record would be another document.
         // A rejoin runs the job again too, from the chain, and that run asks the log's questions of what the last run left: so all of it is kept, the log and the PDF as well.
         self.host.world.keep_all = false;
+        // A run that stopped before the change has the records past it in hand for this one, if the chain ends where that run left it.
+        if c.tail.is_empty() && self.host.checkpoint.page.hopped && last + 1 == c.recs.len() {
+            c.tail = rejoin::carried_tail(&c.dir).unwrap_or_default();
+        } else {
+            rejoin::carried_drop();
+        }
         let rejoining = !c.tail.is_empty() && ck.is_some() && platform::env_var(b"RSTEX_PAGE_READONLY").is_none() && platform::env_var(b"RSTEX_PAGE_VERIFY").is_none();
         if !rejoining {
             c.tail = Vec::new();
@@ -2194,9 +2211,6 @@ impl Tex {
                 self.host.world.keep_output(path);
             }
             if rejoining {
-                if let Some(path) = &c.recs[last].pdf {
-                    self.host.world.keep_output(path);
-                }
                 if let Some(name) = &c.recs[last].synctex_name {
                     self.host.world.keep_output(name);
                 }
@@ -2250,6 +2264,10 @@ impl Tex {
             // The last PDF goes now.  What the output cache wants of it is what comes after this record.
             let moved = self.host.checkpoint.page.moved;
             self.host.hv.outcache.capture_resumed(path, rec.pdf_len, (moved.by, moved.from, moved.common));
+            // And is kept for the run that follows a rejoin, which asks the cache's questions of it again: put aside in the chain's directory, not read.
+            if rejoining {
+                self.host.world.keep_output_aside(path, &[&c.dir[..], KEPT_PDF].concat());
+            }
             if !self.host.world.pdf_made(path) {
                 return false;
             }
