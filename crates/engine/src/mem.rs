@@ -85,7 +85,7 @@ impl Tex {
             }
         }
         self.set_link(p, NULL);
-        #[cfg(feature = "stale_audit")]
+        #[cfg(any(feature = "stale_audit", feature = "stale_marks"))]
         self.mem[p].set_lh(crate::raw::STALE);
         self.dyn_used += 1;
         p
@@ -250,6 +250,14 @@ impl Tex {
     fn get_node_found(&mut self, r: i32, s: i32) -> i32 {
         self.set_link(r, NULL);
         self.var_used += s;
+        // Under `stale_marks` every half of a new node that `get_node` does not set holds the mark, by which `checkpoint/pages/iso.rs` tells a half that nothing has set since.
+        #[cfg(feature = "stale_marks")]
+        {
+            self.mem[r].set_lh(crate::raw::STALE);
+            for k in 1..s.min(1 << 16) {
+                self.mem[r + k] = Word::hh(crate::raw::STALE, crate::raw::STALE);
+            }
+        }
         // §1907 Initialize bigger nodes with SyncTeX information
         if s >= MEDIUM_NODE_SIZE {
             self.set_sync_tag(r + s, self.synctex_tag());

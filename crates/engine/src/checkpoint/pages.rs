@@ -31,6 +31,7 @@ use super::*;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+mod iso;
 mod rejoin;
 
 const PAGE: usize = 4096;
@@ -95,9 +96,11 @@ pub struct PageHost {
     /// The records of the last run past the one this run resumed from, while it may yet come to a state that one of them has: `rejoin.rs`.
     rejoin: Option<Box<rejoin::Rejoin>>,
     /// How the driver runs the job again in this process, from the chain as a rejoin has left it: what the terminal has had, and how the old PDF's places lie to the new one's.
-    restart: Option<Box<dyn FnOnce(u64, (i64, u64, u64))>>,
+    restart: Option<Box<dyn FnOnce(u64, (i64, u64, u64), bool)>>,
     /// This is that second run: it takes the chain as it is.
     no_rejoin: bool,
+    /// This run follows one that stopped at a record before what changed, `rejoin.rs`: it does not do so again.
+    hopped: bool,
     /// The last run that went on from a record of this chain came to a rejoin: this one takes a record at each page until it does, since the pages of an edit are where the next one is likely to be, and a
     /// rejoin can only be at a page that the last run has a record of.  A run with no such word takes only the records it would take anyway, so that looking for a rejoin costs it next to nothing.
     dense: bool,
@@ -930,7 +933,7 @@ impl Tex {
                 // The records that did not hold may hold again further on: what they added to the streams is taken in hand before those are cut, and their pages of the image stay where they are.
                 let tail = core::mem::take(&mut g.tail);
                 if !tail.is_empty() {
-                    match rejoin::Rejoin::new(&s.dir, tail, &g.overlay, g.pdf_len, g.held.take(), true) {
+                    match rejoin::Rejoin::new(&s.dir, tail, &g.overlay, g.pdf_len, g.held.take(), false) {
                         Some(r) => {
                             g.live.extend(r.image_runs());
                             self.host.checkpoint.page.rejoin = Some(Box::new(r));
@@ -1057,25 +1060,29 @@ impl Tex {
             self.checkpoint_disarm_cs(self.v_image.ck.ignore_cs);
         }
         let page = &self.host.checkpoint.page;
-        // A run that may come back to what the last run had takes a record where that run has one, and if the last such run did come back, at each page.
-        let (tail, past) = match (&page.rejoin, &page.start) {
-            (Some(r), _) => (r.records_left(), r.past.then_some(r.past_at.max(page.resumed_at))),
-            (None, Some(s)) => (s.go_on.as_ref().map_or(&s.tail[..], |g| &g.tail[..]), s.go_on.as_ref().map(|_| page.resumed_at)),
-            _ => (&[][..], None),
+        // A run that may come back to what the last run had takes a record where that run has one.  If the last such run did come back, it takes one at each page until it is past what changed
+        // and for some pages after: those are the pages around the edit, and the next edit there finds a record just before it and one just after.
+        let (tail, past, before) = match (&page.rejoin, &page.start) {
+            (Some(r), _) => (r.records_left(), r.past.then_some(r.past_at.max(page.resumed_at)), !r.past),
+            (None, Some(s)) => (s.go_on.as_ref().map_or(&s.tail[..], |g| &g.tail[..]), s.go_on.as_ref().map(|_| page.resumed_at), s.go_on.is_some()),
+            _ => (&[][..], None, false),
         };
         let due = tail.iter().any(|r| r.page == self.total_pages as u64 && r.kind == AT_SWITCH);
-        let every = if !tail.is_empty() && page.dense && past.is_some_and(|from| self.total_pages <= from + rejoin::DENSE_PAGES) {
-            1
-        } else if page.spacing > 0 {
-            page.spacing
-        } else {
-            MIN_SPACING.max(self.total_pages.max(page.pages_known) / MOST_RECORDS)
-        };
+        let near = |from: i32, pages: i32| self.total_pages <= from + pages;
+        let spacing = if page.spacing > 0 { page.spacing } else { MIN_SPACING.max(self.total_pages.max(page.pages_known) / MOST_RECORDS) };
+        // The edit lies within one spacing of the record the run resumed from, as the last run's pages go: a run that is not past it two spacings on has pages that are no longer that run's.
+        let around = before && near(page.resumed_at, 2 * spacing + 2) && self.pages_rejoin_wanted();
+        let every = if !tail.is_empty() && page.dense && (around || past.is_some_and(|from| near(from, rejoin::DENSE_PAGES))) { 1 } else { spacing };
         if !due && self.total_pages < page.last_page + every {
             return;
         }
-        if self.pages_record(AT_SWITCH) && self.host.checkpoint.page.rejoin.is_some() {
-            self.pages_rejoin_try();
+        if self.pages_record(AT_SWITCH) {
+            if platform::env_var(b"RSTEX_ISO_AUDIT").is_some() {
+                self.pages_iso_audit();
+            }
+            if self.host.checkpoint.page.rejoin.is_some() {
+                self.pages_rejoin_try();
+            }
         }
     }
 

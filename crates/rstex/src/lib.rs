@@ -954,9 +954,9 @@ fn set_restart(t: &mut Tex, args: &[Vec<u8>]) {
     }));
     // And how a rejoin runs it again, `checkpoint/pages/rejoin.rs`: as it is, from the chain that the first run has left.
     let again = args.to_vec();
-    t.pages_rejoin_set_restart(Box::new(move |written, moved| {
+    t.pages_rejoin_set_restart(Box::new(move |written, moved, before| {
         rstex_kpse::reset_global();
-        std::process::exit(run_job(again, None, Some(Second::Rejoined(written, moved))))
+        std::process::exit(run_job(again, None, Some(Second::Rejoined(written, moved, before))))
     }));
 }
 
@@ -965,8 +965,8 @@ fn set_restart(t: &mut Tex, args: &[Vec<u8>]) {
 enum Second {
     /// `native_restart`: with the native path off, and why.
     PathOff(u64, &'static str),
-    /// A rejoin: from the last record of the chain, with how the PDF has moved.
-    Rejoined(u64, (i64, u64, u64)),
+    /// A rejoin: from the last record of the chain that holds, with how the PDF has moved, and whether the rejoin was before what changed, so that this run may come to one after it.
+    Rejoined(u64, (i64, u64, u64), bool),
 }
 
 impl Second {
@@ -976,9 +976,9 @@ impl Second {
                 t.host.world.term_skip = written;
                 t.host.hv.native.restarted = Some(why);
             }
-            Second::Rejoined(written, moved) => {
+            Second::Rejoined(written, moved, before) => {
                 t.host.world.term_skip = written;
-                t.pages_rejoin_second(moved);
+                t.pages_rejoin_second(moved, before);
             }
         }
     }

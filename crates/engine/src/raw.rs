@@ -390,7 +390,7 @@ pub union Word {
 
 /// Under the feature `stale_audit`: what `get_avail` leaves in the `info` half of a one-word node it hands out, which is otherwise what the node's last life left there.  No font has the number of its upper
 /// half and no character, type or level that of its lower, and no pointer or count is as large, so a read that gives either was of a node whose `info` nothing had set: [`stale_read`].
-#[cfg(feature = "stale_audit")]
+#[cfg(any(feature = "stale_audit", feature = "stale_marks"))]
 pub const STALE: i32 = 0x7EAD_BEEF;
 
 /// A node's `info`, or the half of it that `font` and `type` name or the half that `character` and `subtype` name, was read before anything wrote it.
