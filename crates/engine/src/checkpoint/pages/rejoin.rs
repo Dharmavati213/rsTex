@@ -28,8 +28,12 @@
 //!
 //! **Before what changed.**  A run may be where the last run was while the change is still ahead of both: an included file of another size fails every record from its `\\input` on, since LaTeX
 //! asks the size, and the run has come from before the file to a record at which each file is read as far as it was and only what is left of one differs.  The later records then hold as far
-//! as the last that had not read to the change.  All are written again, the first past that one with a word that it is of another file than this run has, and the job runs again: it holds each
-//! record against the files as they are, as any run does, goes on from the last that holds, and may come to a rejoin of its own past the change.
+//! as the last that had not read to the change.  Those are written to the chain again and the job runs again: it holds each record against the files as they are, as any run does, goes on
+//! from the last, and may come to a rejoin of its own past the change, for which the records past it are handed to it in memory as they were.
+//!
+//! **The run that follows** is one run of the document with this one: what this one was told of the world when it held the checkpoint and the chain against it, the stat of a file, the sum
+//! of all of it, where kpathsea found a name, the next is told again without asking, `checkpoint::Told`; and the last PDF, which is put aside while a new one stands in its place, comes back
+//! by its name and is not read or written for that.
 //!
 //! A record that cannot be shown to be the same is passed by, and the run goes on as it would have.  `RSTEX_NO_REJOIN` turns this off, and `RSTEX_REJOIN_FORCE` takes a record without looking at the
 //! state, for `tests/corpus/snapshot/pages.py rejoin`, which has to see that such a run differs.
@@ -57,9 +61,37 @@ pub(super) const DENSE_PAGES: i32 = 8;
 const LEAST_LEFT: u64 = 8;
 /// A run that is where the last run was, at a record before what changed, takes that run's records up to the change and goes on from the last of them, if that is at least so many pages on:
 /// it costs a restore.
-const LEAST_AHEAD: u64 = 12;
+const LEAST_AHEAD: u64 = 6;
 /// What the later records added to the streams is held in memory while the run goes on: no more than this.
 const MOST_HELD: u64 = 256 << 20;
+
+/// The last run's records past the change, with what they added to the streams, on their way from a run that stopped before the change to the run that follows it in this process: the
+/// chain's directory, the records, and for each its parts.  They are not written to the chain again in between, which would be most of the PDF twice over.
+type Carried = (Vec<u8>, Vec<Rec>, Vec<Vec<(u32, Vec<u8>)>>);
+static CARRIED: std::sync::Mutex<Option<Carried>> = std::sync::Mutex::new(None);
+
+/// The records that the run before this one in this process put by for it, if the chain is the one and ends where that run left it.
+pub(super) fn carried_tail(dir: &[u8]) -> Option<Vec<Rec>> {
+    let mut held = CARRIED.lock().unwrap_or_else(|e| e.into_inner());
+    match held.as_mut() {
+        Some(c) if c.0 == dir && c.1.len() == c.2.len() && !c.1.is_empty() => Some(core::mem::take(&mut c.1)),
+        _ => {
+            *held = None;
+            None
+        }
+    }
+}
+
+/// And their parts, for as many records.
+fn carried_parts(dir: &[u8], records: usize) -> Option<Vec<Vec<(u32, Vec<u8>)>>> {
+    let c = CARRIED.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    (c.0 == dir && c.1.is_empty() && c.2.len() == records).then_some(c.2)
+}
+
+/// Nothing is on its way.
+pub(super) fn carried_drop() {
+    *CARRIED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
 
 /// The records of the last run past the one this run resumed from.
 pub(super) struct Rejoin {
@@ -109,7 +141,9 @@ impl Rejoin {
         let mut files: HashMap<u32, std::fs::File> = HashMap::new();
         let mut parts = Vec::with_capacity(tail.len());
         let mut total = 0u64;
-        for rec in &tail {
+        // The run before this one in this process may have them in hand already.
+        let carried = carried_parts(dir, tail.len());
+        for rec in tail.iter().filter(|_| carried.is_none()) {
             let mut v = Vec::new();
             for &(file, at, n, sum) in &rec.parts {
                 if file == F_IMAGE || file == F_INDEX {
@@ -130,6 +164,7 @@ impl Rejoin {
             }
             parts.push(v);
         }
+        let parts = carried.unwrap_or(parts);
         let old = overlay.iter().map(|o| (o.img, (o.at, o.n))).collect();
         Some(Rejoin { tail, parts, old, touched: HashSet::new(), at: 0, pdf_len, new_held: held.clone(), held, closed: Vec::new(), new_closed: Vec::new(), bytes: HashMap::new(), seen: Vec::new(), new_seen: Vec::new(), failures: 0, past, past_at: 0, moved_pages: None, ahead: false, for_good: false, long: false, looks: 0 })
     }
@@ -542,6 +577,7 @@ impl Tex {
     }
 
     fn pages_rejoin_same_state(&mut self, rj: &mut Rejoin, w: &mut PageWriter, j: usize, mine: &Rec) -> Result<(), String> {
+        let _p = crate::prof_scope!("rejoin: the state compared");
         let old = &rj.tail[j];
         // What the two records say of the host.
         if mine.date_key != old.date_key || mine.full_name != old.full_name || mine.pdf != old.pdf {
@@ -683,6 +719,7 @@ impl Tex {
             let passed = |abs: usize| {
                 may_differ(abs) || (abs >= obj_a && abs < obj_b) || (abs >= used.0 && abs < used.1) || dead.iter().chain(unused.iter()).any(|&(a, b)| abs >= a && abs < b) || memos.iter().any(|&(p, n)| abs >= p && abs < p + n)
             };
+            let _p = crate::prof_scope!("rejoin: nodes and lists paired");
             let found = match self.pages_iso(Some(&other), Some(&passed)) {
                 Ok(found) => found,
                 Err((e, for_good, long)) => {
@@ -787,6 +824,7 @@ impl Tex {
 
     /// The world, for what the last run saw of it from `tail[j]` on.
     fn pages_rejoin_world(&mut self, rj: &Rejoin, w: &PageWriter, j: usize) -> Result<(), String> {
+        let _p = crate::prof_scope!("rejoin: the world asked");
         // A file of the run's own that is read later on was read as the last run had written it: this run has to have written the same since the record the two have in common.
         let empty = Vec::new();
         let same_bytes = |path: &[u8]| rj.bytes.get(path_norm(path)).unwrap_or(&empty) == w.new_bytes.get(path_norm(path)).unwrap_or(&empty);
@@ -795,6 +833,7 @@ impl Tex {
             y * 10000 + m * 100 + d
         };
         let mut own: HashSet<Vec<u8>> = self.host.world.written.iter().map(|p| path_norm(p).to_vec()).collect();
+        let recorder = self.host.world.recorder_enabled;
         let _ = rstex_kpse::take_recorded();
         let mut holds = Ok(());
         'tail: for rec in &rj.tail[j + 1..] {
@@ -808,13 +847,13 @@ impl Tex {
                         own.insert(path_norm(path).to_vec());
                         true
                     }
-                    Observation::Lookup { name, format, must_exist, found } => rstex_kpse::find_file(name, *format, *must_exist) == *found,
+                    Observation::Lookup { name, format, must_exist, found } => crate::checkpoint::told_find(name, *format, *must_exist, recorder) == *found,
                     Observation::Env { name, value, cnf } => (if *cnf { rstex_kpse::var_value(name) } else { platform::env_var(name) }) == *value,
                     Observation::Stat { path, stat, size_only } => {
                         if own.contains(path_norm(path)) {
                             *size_only && same_bytes(path)
                         } else {
-                            let now = platform::file_stat(path);
+                            let now = crate::checkpoint::told_stat(path);
                             if *size_only { now.as_ref().map(|s| s.size) == stat.as_ref().map(|s| s.size) } else { now == *stat }
                         }
                     }
@@ -838,6 +877,7 @@ impl Tex {
     /// The later records of the last run, written to the chain again as this run's: each with what it added to the streams, and with its pages of the image where they lie, but for those that hold a place in the PDF.
     /// The number that went out.
     fn pages_rejoin_emit(&mut self, rj: &mut Rejoin, w: &mut PageWriter, j: usize, mine: &Rec, moved: Moved) -> usize {
+        let _p = crate::prof_scope!("rejoin: later records written");
         let old_j = &rj.tail[j];
         let obs_by = mine.log_len as i64 - old_j.log_len as i64;
         // A file open at that record has another entry of the log in this run, and may be read as far at another place.
@@ -847,17 +887,6 @@ impl Tex {
         let log_by = log_total(mine) - log_total(old_j);
         let at_j = rj.old.clone();
         let reach = if rj.ahead { self.pages_rejoin_reach(rj, j) } else { 0 };
-        // Past there the later records are of a file that this run does not have: the first of them says so, as a frame says what a file open at a resume has become, and the run that
-        // follows holds each record against the file as it is, by what the record had read of it, and goes on from the last that holds.  The sum is one the file as it is does not have.
-        let mut other_file: Vec<(u64, u64)> = Vec::new();
-        if rj.ahead {
-            for (a, b) in old_j.inputs.iter().zip(&mine.inputs).filter(|(a, b)| a.rest != b.rest) {
-                if let Some(Slot::In(f)) = self.host.files.get(b.slot as usize) {
-                    let _ = a;
-                    other_file.push((b.obs, !xxh64(&f.data, 0)));
-                }
-            }
-        }
         let (obj_a, obj_b) = obj_tab_range();
         let places = pdf_places();
         let counts = synctex_counts();
@@ -865,7 +894,10 @@ impl Tex {
         const { assert!(OBJ % 8 == 0 && OBJ_INT2 % 8 == 0) };
         assert!(obj_a % 8 == 0 && places.iter().all(|p| p % 8 == 0));
         let mut done = 0;
-        for k in j + 1..rj.tail.len() {
+        // A run that stopped before the change writes the records as far as the change, which the run that follows is to go on from the last of.  Those past it are not that run's state
+        // to go on from: it has them handed to it as they are, to come back to once it is past the change.
+        let last = if rj.ahead { rj.tail.iter().rposition(|r| r.page <= reach).unwrap_or(j) } else { rj.tail.len() - 1 };
+        for k in j + 1..=last {
             let buf = match w.buf.take() {
                 Some(b) => b,
                 None => match w.back.recv() {
@@ -965,12 +997,16 @@ impl Tex {
                         let before = page;
                         // The page as the last run had it at this record lies in the chain: its neighbours, for a field that crosses into them, are read through `rj.old`, which is one record behind for this record's own pages.
                         let (j_view, k_view) = (View { base: &w.base, over: &at_j }, View { base: &w.base, over: &rj.old });
+                        // The same page as the last run had it at the record of the rejoin, taken once: a page of `obj_tab` has 170 fields.
+                        let mut at_rejoin = [0u8; PAGE];
+                        j_view.page(at, e, &mut at_rejoin);
                         let mut field = |p: usize, in_stream: Option<usize>, page: &mut [u8; PAGE]| {
                             // A field of eight bytes lies at a multiple of eight, so on one page.
                             let mut b = [0u8; 8];
                             b.copy_from_slice(&before[p - at..p - at + 8]);
                             let v_k = i64::from_le_bytes(b);
-                            let v_j = j_view.i64_at(p);
+                            b.copy_from_slice(&at_rejoin[p - at..p - at + 8]);
+                            let v_j = i64::from_le_bytes(b);
                             let v = if v_k == v_j {
                                 let mut b = [0u8; 8];
                                 b.copy_from_slice(image_bytes(self, p, 8));
@@ -1013,7 +1049,7 @@ impl Tex {
                         for &(p, n) in counts.iter().filter(|c| c.0 >= at && c.0 + c.1 <= at + e) {
                             let number = |b: &[u8]| if n == 4 { i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as i64 } else { i64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]) };
                             let (v_k, now) = (number(&before[p - at..]), number(image_bytes(self, p, n)));
-                            let v_j = if n == 4 { j_view.i32_at(p) as i64 } else { j_view.i64_at(p) };
+                            let v_j = number(&at_rejoin[p - at..]);
                             let v = if v_k == v_j { now } else { v_k + (now - v_j) };
                             page[p - at..p - at + n].copy_from_slice(&v.to_le_bytes()[..n]);
                         }
@@ -1082,7 +1118,7 @@ impl Tex {
                 synctex_root: old.synctex_root.clone(),
                 pdf: old.pdf.clone(),
                 pdf_len,
-                rebased: if old.page > reach { core::mem::take(&mut other_file) } else { Vec::new() },
+                rebased: Vec::new(),
                 extents,
                 full_name: old.full_name.clone(),
                 sums: Vec::new(),
@@ -1106,6 +1142,12 @@ impl Tex {
             rj.at = k;
             rj.fold();
         }
+        if rj.ahead && done == last - j {
+            if let Some(dir) = self.host.checkpoint.page.dir.clone() {
+                let (tail, parts) = (rj.tail.split_off(last + 1), rj.parts.split_off(last + 1));
+                *CARRIED.lock().unwrap_or_else(|e| e.into_inner()) = Some((dir, tail, parts));
+            }
+        }
         done
     }
 
@@ -1123,10 +1165,13 @@ impl Tex {
     /// The chain is as this run leaves it.  What it has overwritten comes back, since the run that follows asks the log's questions of it, and the job runs again: that does not return.
     fn pages_rejoin_restart(&mut self, moved: Moved, before: bool) {
         let Some(again) = self.host.checkpoint.page.restart.take() else { return };
+        let _p = crate::prof_scope!("rejoin: the chain settled");
         self.host.term_flush();
         self.host.checkpoint.join();
         self.host.checkpoint.page_lock_off();
         self.host.world.restore_kept_outputs();
+        // What this run was told of the world holds for the run that follows: `checkpoint::Told`.
+        crate::checkpoint::told_again();
         let written = self.host.world.term_written;
         again(written, (moved.by, moved.from, moved.common), before);
     }
