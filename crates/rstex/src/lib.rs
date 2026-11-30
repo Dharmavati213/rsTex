@@ -947,11 +947,41 @@ fn write_all(to_stderr: bool, bytes: &[u8]) {
 
 /// How `native_restart` runs the job a second time: all over, in this process, with the path off.  It leaves the first run's image where it is, on the stack that is under it.
 fn set_restart(t: &mut Tex, args: &[Vec<u8>]) {
-    let args = args.to_vec();
+    let again = args.to_vec();
     t.host.hv.native.restart = Some(Box::new(move |written, why| {
         rstex_kpse::reset_global();
-        std::process::exit(run_job(args, None, Some((written, why))))
+        std::process::exit(run_job(again, None, Some(Second::PathOff(written, why))))
     }));
+    // And how a rejoin runs it again, `checkpoint/pages/rejoin.rs`: as it is, from the chain that the first run has left.
+    let again = args.to_vec();
+    t.pages_rejoin_set_restart(Box::new(move |written, moved| {
+        rstex_kpse::reset_global();
+        std::process::exit(run_job(again, None, Some(Second::Rejoined(written, moved))))
+    }));
+}
+
+/// Why the job runs a second time in this process, with what the first run gave the terminal.
+#[derive(Clone, Copy)]
+enum Second {
+    /// `native_restart`: with the native path off, and why.
+    PathOff(u64, &'static str),
+    /// A rejoin: from the last record of the chain, with how the PDF has moved.
+    Rejoined(u64, (i64, u64, u64)),
+}
+
+impl Second {
+    fn apply(self, t: &mut Tex) {
+        match self {
+            Second::PathOff(written, why) => {
+                t.host.world.term_skip = written;
+                t.host.hv.native.restarted = Some(why);
+            }
+            Second::Rejoined(written, moved) => {
+                t.host.world.term_skip = written;
+                t.pages_rejoin_second(moved);
+            }
+        }
+    }
 }
 
 /// One run, as the command line says.  A session is what `commute` asks of it: `session.rs`.
@@ -963,7 +993,7 @@ pub fn run(args: Vec<Vec<u8>>, session: Option<session::Config>) -> i32 {
 }
 
 /// `second` is what the first run gave the terminal, and why there is a second.  A session has none: what goes wrong in a cell is the user's to hear of.
-fn run_job(args: Vec<Vec<u8>>, session: Option<session::Config>, second: Option<(u64, &'static str)>) -> i32 {
+fn run_job(args: Vec<Vec<u8>>, session: Option<session::Config>, second: Option<Second>) -> i32 {
     rstex_engine::prof_engine_start!();
     let mut o = match parse_options(&args) {
         Ok(o) => o,
@@ -1016,7 +1046,7 @@ fn run_job(args: Vec<Vec<u8>>, session: Option<session::Config>, second: Option<
         }
     }
     // Before the key is made, since a checkpoint holds what it decides.
-    o.no_commute |= second.is_some() || platform::env_var(b"RSTEX_NO_COMMUTE").is_some();
+    o.no_commute |= matches!(second, Some(Second::PathOff(..))) || platform::env_var(b"RSTEX_NO_COMMUTE").is_some();
     o.no_share |= platform::env_var(b"RSTEX_NO_SHARE").is_some();
     if platform::env_var(b"RSTEX_NO_CASE_MEMO").is_some() {
         o.case_memo = 0;
@@ -1073,9 +1103,8 @@ fn run_job(args: Vec<Vec<u8>>, session: Option<session::Config>, second: Option<
     if sessionless {
         set_restart(t, &args);
     }
-    if let Some((written, why)) = second {
-        t.host.world.term_skip = written;
-        t.host.hv.native.restarted = Some(why);
+    if let Some(second) = second {
+        second.apply(t);
     }
     if let Some(config) = config.filter(|_| snapshot) {
         if let Some(key) = t.checkpoint_key(config, config_hash) {
@@ -1099,9 +1128,8 @@ fn run_job(args: Vec<Vec<u8>>, session: Option<session::Config>, second: Option<
                 if sessionless {
                     set_restart(t, &args);
                 }
-                if let Some((written, why)) = second {
-                    t.host.world.term_skip = written;
-                    t.host.hv.native.restarted = Some(why);
+                if let Some(second) = second {
+                    second.apply(t);
                 }
             }
             // The lookups of a checkpoint that did not hold would show in the order of the recorder's lines.

@@ -31,6 +31,8 @@ use super::*;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+mod rejoin;
+
 const PAGE: usize = 4096;
 const F_INDEX: u32 = 0;
 const F_IMAGE: u32 = 1;
@@ -39,13 +41,19 @@ const F_TERM: u32 = 3;
 const F_RECORDER: u32 = 4;
 const F_SYNCTEX: u32 = 5;
 const F_STREAM: u32 = 100;
-const CHAIN_MAGIC: u64 = 0x3147_5052_5845_5453; // "STEXRPG1"
+const CHAIN_MAGIC: u64 = 0x3247_5052_5845_5453; // "STEXRPG2"
 const LOCK_FILE: &[u8] = b"/lock";
 /// How many pages a long document had, from a run that had no chain to say so.
 const LENGTH_FILE: &[u8] = b"/length";
+/// There if the last run that went on from a record came to a rejoin.
+const REJOINED_FILE: &[u8] = b"/rejoined";
 /// A record every so many pages at least, and for a long document no more than about so many records: one a page took 1231 MB and 3.8 to 8.8% more instructions on a book of a thousand pages, against 0.7 to 1.2% at this spacing.
 const MIN_SPACING: i32 = 4;
 const MOST_RECORDS: i32 = 64;
+/// Where a record was taken: at the big switch after a page, where `\\ignorespaces` had been fetched at the end of `\\document`, or where `main_control` ends.
+const AT_SWITCH: u64 = 0;
+const AT_FETCH: u64 = 1;
+const AT_END: u64 = 2;
 /// What one chain may hold.  It stops growing there and stays good.
 const CHAIN_BOUND: u64 = CACHE_BOUND / 4;
 /// A chain that grew by this much in a run has the cache looked at when the run ends.
@@ -71,6 +79,8 @@ pub struct PageHost {
     pub(crate) resumed_at: i32,
     /// That record was taken where `\\ignorespaces` had just been fetched, at the end of `\\document`, and `main_control` goes on from there.
     at_fetch: bool,
+    /// That record was taken where `main_control` ends, and what is left of the run is what comes after it.
+    pub(crate) at_end: bool,
     /// The body of the macro that the preamble's checkpoint was taken in, while `\\ignorespaces` is armed for a record at the end of it: `pages_arm_document_end`.
     document_body: i32,
     /// What it takes to write, until the first record is due.
@@ -82,6 +92,19 @@ pub struct PageHost {
     lock: Option<std::fs::File>,
     /// This run wrote a preamble checkpoint: where to say how long the document is, if it is long.
     length_for: Option<Vec<u8>>,
+    /// The records of the last run past the one this run resumed from, while it may yet come to a state that one of them has: `rejoin.rs`.
+    rejoin: Option<Box<rejoin::Rejoin>>,
+    /// How the driver runs the job again in this process, from the chain as a rejoin has left it: what the terminal has had, and how the old PDF's places lie to the new one's.
+    restart: Option<Box<dyn FnOnce(u64, (i64, u64, u64))>>,
+    /// This is that second run: it takes the chain as it is.
+    no_rejoin: bool,
+    /// The last run that went on from a record of this chain came to a rejoin: this one takes a record at each page until it does, since the pages of an edit are where the next one is likely to be, and a
+    /// rejoin can only be at a page that the last run has a record of.  A run with no such word takes only the records it would take anyway, so that looking for a rejoin costs it next to nothing.
+    dense: bool,
+    /// The chain's directory, for a run that looked at one.
+    dir: Option<Vec<u8>>,
+    /// And how the PDF the last run left lies to the one the chain now describes.
+    moved: rejoin::Moved,
 }
 
 #[derive(Default)]
@@ -96,6 +119,10 @@ struct Job {
     buf: platform::HugeBuf,
     parts: Vec<(u32, usize, usize)>,
     record: Vec<u8>,
+    /// The record's pages of the image: `(start in buf, bytes, place in the image file)`, each a run of whole pages but for its last.
+    image: Vec<(usize, usize, u64)>,
+    /// The sums of the image's pages, for a record whose pages are not all in `buf`: `rejoin.rs`.
+    page_sums: Option<Vec<u8>>,
 }
 
 /// A chain's place, what a writer compares with, and for a resumed run where it goes on from.
@@ -117,13 +144,16 @@ struct WriterStart {
     /// How much of the log the chain already has: the first record comes well after this.
     log_sent: usize,
     go_on: Option<GoOn>,
+    /// With no record to go on from: the records of the chain that is there, none of which held, for a rejoin.
+    tail: Vec<Rec>,
 }
 
 /// A chain that is kept up to a record, and the files as they stand there.
 struct GoOn {
     records: u32,
     index_end: u64,
-    image_end: u64,
+    /// `(place, bytes)` of every run of pages that these records hold in the image file.
+    live: Vec<(u64, u64)>,
     term_len: u64,
     pdf_stream_len: u64,
     recorder_len: u64,
@@ -136,6 +166,12 @@ struct GoOn {
     overlay: Vec<OverPage>,
     /// `(entry of the log, hash of the whole file)`: files that have changed beyond what was read of them, for the next frame.
     rebased: Vec<(u64, u64)>,
+    /// The records past this one, which did not hold: `rejoin.rs`.
+    tail: Vec<Rec>,
+    /// Where the PDF stood at this record.
+    pdf_len: u64,
+    /// What `native_held` last gave a record up to this one.
+    held: Option<Vec<u8>>,
 }
 
 /// A page of the image as a record has it: where it goes, where it is in the chain, its length, and its sum.
@@ -168,14 +204,26 @@ impl Base {
         if len <= self.chain_len {
             return true;
         }
-        if len > self.chain.as_slice().len() as u64 {
+        if len > self.chain.as_slice().len() as u64 || !self.load(self.chain_len, len, true) {
             return false;
         }
-        // The system's pages: what lies before `chain_len` on the first of them is the same bytes again.
+        self.chain_len = len;
+        true
+    }
+
+    /// What the worker has written since over a part that could already be looked at: slots that no record held.  Whether a mapping shows what is written to its file afterwards is the system's
+    /// affair, so it is made again, and a page of it comes in when it is looked at.
+    fn refresh(&mut self, from: u64, to: u64) -> bool {
+        let to = to.min(self.chain_len);
+        from >= to || self.load(from, to, false)
+    }
+
+    /// The file's bytes from `from`, down to the start of its page, to `to`, where the chain has them: mapped there, or read in.
+    fn load(&mut self, from: u64, to: u64, all_at_once: bool) -> bool {
+        // The system's pages: what lies before `from` on the first of them is the same bytes again.
         let size = platform::page_size() as u64;
-        let (a, b) = (self.chain_len & !(size - 1), len);
-        let dst = &mut self.chain.as_mut_slice()[a as usize..b as usize];
-        let n = dst.len();
+        let (a, b) = (from & !(size - 1), to);
+        let n = (b - a) as usize;
         let map = platform::env_var(b"RSTEX_PAGE_NO_MAP").is_none();
         // Over a page's end only the last page of the file may reach: `map_file_private` wants whole pages, and the rest of the last reads as zero and is never looked at.
         let whole = (n as u64).next_multiple_of(size) as usize;
@@ -184,17 +232,14 @@ impl Base {
             let dst = &mut self.chain.as_mut_slice()[a as usize..a as usize + whole];
             let p = dst.as_mut_ptr();
             if platform::map_file_private(&self.chain_file, a, p, whole) {
-                platform::populate_read(p, whole);
-                self.chain_len = len;
+                if all_at_once {
+                    platform::populate_read(p, whole);
+                }
                 return true;
             }
         }
         let dst = &mut self.chain.as_mut_slice()[a as usize..b as usize];
-        if !platform::commit_range(dst.as_mut_ptr(), n) || !platform::read_exact_at(&self.chain_file, a, dst) {
-            return false;
-        }
-        self.chain_len = len;
-        true
+        platform::commit_range(dst.as_mut_ptr(), n) && platform::read_exact_at(&self.chain_file, a, dst)
     }
 
     /// A new walk over the image, upward.
@@ -294,7 +339,14 @@ struct PageWriter {
     streams: Vec<(Vec<u8>, u32, u64)>,
     next_stream: u32,
     pdf_sent: u64,
-    image_at: u64,
+    /// The image file is a heap of slots of `PAGE` bytes: how long it is, and the runs of slots below that which no record holds, by where they lie.  A record's pages go to those first, so the file is
+    /// no longer than the most that the records ever held at once, whatever a rejoin leaves behind.
+    image_len: u64,
+    free: std::collections::BTreeMap<u64, u64>,
+    /// The run of free slots that pages are going to, so that a record's pages lie together as far as they can: what is left of it.
+    filling: (u64, u64),
+    /// What the last record wrote of the file below what could already be looked at, in runs.
+    rewritten: Vec<(u64, u64)>,
     term_len: u64,
     recorder_len: u64,
     synctex_len: u64,
@@ -314,6 +366,12 @@ struct PageWriter {
     extents: u64,
     per_section: Vec<u64>,
     compared_per_section: Vec<u64>,
+    /// While a rejoin may come: the last record as it went out, and the pages of the image that the records of this run hold.
+    last_record: Vec<u8>,
+    new_pages: Vec<usize>,
+    tracking: bool,
+    /// And what those records added to each stream the run writes, by its name.
+    new_bytes: HashMap<Vec<u8>, Vec<u8>>,
 }
 
 impl PageWriter {
@@ -325,7 +383,7 @@ impl PageWriter {
         if trace {
             let mut s = format!(
                 "rstex: checkpoint: pages: {} records, {} pages of the image compared, {} changed, {} extents, image {} bytes, chain {} bytes\n",
-                self.records, self.pages_compared, self.pages_changed, self.extents, self.image_at, self.size
+                self.records, self.pages_compared, self.pages_changed, self.extents, self.image_len, self.size
             );
             for (k, n) in self.per_section.iter().enumerate() {
                 if *n > 0 || self.compared_per_section[k] > 0 {
@@ -337,6 +395,40 @@ impl PageWriter {
         if self.size >= self.size_before + GROWTH_TO_PRUNE || self.size_before == 0 {
             cache_prune(&self.cache, CACHE_BOUND);
         }
+    }
+
+    /// A slot of the image file for a page: the next of the run being filled, or of the longest run that no record holds, or a new one at the end.
+    fn slot(&mut self) -> u64 {
+        let page = PAGE as u64;
+        if self.filling.1 == 0 {
+            if let Some((a, n)) = self.free.iter().max_by_key(|&(&a, &n)| (n, core::cmp::Reverse(a))).map(|(&a, &n)| (a, n)) {
+                self.free.remove(&a);
+                self.filling = (a, n);
+            }
+        }
+        if self.filling.1 == 0 {
+            let a = self.image_len;
+            self.image_len += page;
+            self.size += page;
+            return a;
+        }
+        let a = self.filling.0;
+        self.filling = (a + page, self.filling.1 - page);
+        match self.rewritten.last_mut() {
+            Some(l) if l.1 == a => l.1 += page,
+            _ => self.rewritten.push((a, a + page)),
+        }
+        a
+    }
+
+    /// These slots are no record's any more.
+    fn give_back(&mut self, runs: impl Iterator<Item = (u64, u64)>) {
+        let mut all: Vec<(u64, u64)> = self.free.iter().map(|(&a, &n)| (a, n)).chain(runs.map(|(a, n)| (a, n.next_multiple_of(PAGE as u64)))).collect();
+        if self.filling.1 > 0 {
+            all.push(self.filling);
+            self.filling = (0, 0);
+        }
+        self.free = free_runs(&mut all);
     }
 
     /// The stream of this path, gaining `n` bytes, and its length then.
@@ -409,10 +501,17 @@ fn chain_lock(dir: &[u8], make: bool) -> Option<std::fs::File> {
 
 /// All of a chain but its lock, which this run holds, and what is known of the document's length, which a chain written from here on goes by.
 fn chain_wipe(dir: &[u8]) {
+    chain_wipe_but(dir, None);
+}
+
+/// The same, with one file of the chain left as well.
+fn chain_wipe_but(dir: &[u8], keep: Option<u32>) {
     let Ok(rd) = std::fs::read_dir(platform::path_from_bytes(dir)) else { return };
+    let kept = keep.map(|id| format!("f{id}"));
     for e in rd.flatten() {
         let name = e.file_name();
-        if name.as_encoded_bytes() != &LOCK_FILE[1..] && name.as_encoded_bytes() != &LENGTH_FILE[1..] {
+        let name = name.as_encoded_bytes();
+        if name != &LOCK_FILE[1..] && name != &LENGTH_FILE[1..] && kept.as_ref().is_none_or(|k| name != k.as_bytes()) && (keep.is_none() || name != &REJOINED_FILE[1..]) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -468,6 +567,52 @@ pub(super) fn chain_remove(dir: &std::path::Path) -> bool {
     std::fs::remove_dir_all(dir).is_ok()
 }
 
+/// A frame of the index: a record, the table of what it added to the files, and the sums of its pages of the image.
+fn frame(record: &[u8], table: &[u8], page_sums: &[u8]) -> Vec<u8> {
+    let mut framed = Vec::with_capacity(record.len() + table.len() + page_sums.len() + 32);
+    put_bytes(&mut framed, record);
+    put_bytes(&mut framed, table);
+    put_bytes(&mut framed, page_sums);
+    let s = xxh64(&framed, 0);
+    put_u64(&mut framed, s);
+    framed
+}
+
+/// Runs of slots, sorted and joined where they touch.
+fn free_runs(all: &mut Vec<(u64, u64)>) -> std::collections::BTreeMap<u64, u64> {
+    all.sort_unstable();
+    let mut out: Vec<(u64, u64)> = Vec::with_capacity(all.len());
+    for &(a, n) in all.iter() {
+        match out.last_mut() {
+            Some(l) if l.0 + l.1 >= a => l.1 = l.1.max(a + n - l.0),
+            _ => out.push((a, n)),
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// The slots of an image file of `len` bytes that are none of `live`, each a `(place, bytes)` that some record holds.  `None` if a record's pages do not lie on slots: a chain of another making.
+fn free_slots(live: &[(u64, u64)], len: u64) -> Option<std::collections::BTreeMap<u64, u64>> {
+    let page = PAGE as u64;
+    if live.iter().any(|l| l.0 % page != 0) {
+        return None;
+    }
+    let mut held: Vec<(u64, u64)> = live.iter().map(|&(a, n)| (a, n.next_multiple_of(page))).collect();
+    let held = free_runs(&mut held);
+    let mut free = std::collections::BTreeMap::new();
+    let mut at = 0;
+    for (&a, &n) in &held {
+        if a > at {
+            free.insert(at, a - at);
+        }
+        at = at.max(a + n);
+    }
+    if len > at {
+        free.insert(at, (len - at).next_multiple_of(page));
+    }
+    Some(free)
+}
+
 /// The worker: each job's parts in the order given, with the sums of what it wrote, and the frame last.  Once something fails nothing more goes in the index, so the chain stays good up to there.
 fn writer_thread(dir: Vec<u8>, rx: Receiver<Job>, back: Sender<(platform::HugeBuf, bool)>) {
     let mut files: HashMap<u32, (std::fs::File, u64)> = HashMap::new();
@@ -485,23 +630,31 @@ fn writer_thread(dir: Vec<u8>, rx: Receiver<Job>, back: Sender<(platform::HugeBu
             put_u64(&mut table, id as u64);
             put_u64(&mut table, at);
             put_u64(&mut table, n as u64);
-            if id == F_IMAGE {
-                put_u64(&mut table, 0);
-                page_sums.reserve(n / PAGE * 8 + 8);
+            put_u64(&mut table, image_sum(bytes, 0));
+        }
+        // The pages of the image, each run at its place.
+        let total: usize = job.image.iter().map(|r| r.1).sum();
+        for &(start, n, place) in &job.image {
+            if dead {
+                break;
+            }
+            let bytes = &job.buf.as_slice()[start..start + n];
+            dead = !writer_put(&dir, &mut files, F_IMAGE, place, bytes);
+            if job.page_sums.is_none() {
                 for page in bytes.chunks(PAGE) {
                     put_u64(&mut page_sums, image_sum(page, 0));
                 }
-            } else {
-                put_u64(&mut table, image_sum(bytes, 0));
             }
         }
+        put_u64(&mut table, F_IMAGE as u64);
+        put_u64(&mut table, job.image.first().map_or(0, |r| r.2));
+        put_u64(&mut table, total as u64);
+        put_u64(&mut table, 0);
+        if let Some(given) = &job.page_sums {
+            page_sums = given.clone();
+        }
         if !dead {
-            let mut framed = Vec::with_capacity(job.record.len() + table.len() + page_sums.len() + 32);
-            put_bytes(&mut framed, &job.record);
-            put_bytes(&mut framed, &table);
-            put_bytes(&mut framed, &page_sums);
-            let s = xxh64(&framed, 0);
-            put_u64(&mut framed, s);
+            let framed = frame(&job.record, &table, &page_sums);
             let (_, ok) = writer_append(&dir, &mut files, F_INDEX, &framed);
             dead = !ok;
         }
@@ -522,6 +675,21 @@ fn writer_append(dir: &[u8], files: &mut HashMap<u32, (std::fs::File, u64)>, id:
     }
     *end += bytes.len() as u64;
     (at, true)
+}
+
+/// `bytes` at `place` of a file of the chain, which may be past its end.
+fn writer_put(dir: &[u8], files: &mut HashMap<u32, (std::fs::File, u64)>, id: u32, place: u64, bytes: &[u8]) -> bool {
+    if let std::collections::hash_map::Entry::Vacant(v) = files.entry(id) {
+        let Some(mut f) = rstex_kpse::open_private_to_update(&file_in(dir, id)) else { return false };
+        let Ok(end) = f.seek(std::io::SeekFrom::End(0)) else { return false };
+        v.insert((f, end));
+    }
+    let (f, end) = files.get_mut(&id).expect("just made sure");
+    if !rstex_kpse::may_write_file_of(place + bytes.len() as u64) || f.seek(std::io::SeekFrom::Start(place)).is_err() || f.write_all(bytes).is_err() {
+        return false;
+    }
+    *end = (*end).max(place + bytes.len() as u64);
+    true
 }
 
 /// The byte ranges to compare: every section as far as it has ever been live, in whole pages.
@@ -632,6 +800,7 @@ impl Tex {
         let w = &mut self.host.world;
         w.recording = true;
         w.log = log;
+        w.slot_reads = Vec::new();
         w.in_obs = vec![usize::MAX; self.host.files.len()];
         for (slot, i) in in_obs {
             w.in_obs[slot as usize] = i;
@@ -716,17 +885,32 @@ impl Tex {
 
     /// The first record is due: the files of the chain, and what to compare with.
     fn pages_start_writer(&mut self, s: Box<WriterStart>) -> Option<Box<PageWriter>> {
-        let s = *s;
+        let mut s = *s;
         if self.host.checkpoint.page.lock.is_none() {
             self.host.checkpoint.page.lock = Some(chain_lock(&s.dir, true)?);
         }
-        let (mut image_at, mut term_len, mut recorder_len, mut synctex_len, mut records, mut next_stream, mut size_before) = (0, 0, 0, 0, 0, 0, 0);
+        let (mut image_len, mut term_len, mut recorder_len, mut synctex_len, mut records, mut next_stream, mut size_before) = (0, 0, 0, 0, 0, 0, 0);
+        let mut free = std::collections::BTreeMap::new();
         let mut streams = Vec::new();
         let mut rebased = Vec::new();
         let mut overlay = Vec::new();
+        let mut tracking = false;
         match s.go_on {
             None => {
-                chain_wipe(&s.dir);
+                // A chain of which nothing held: its records' pages stay in the image file while a rejoin may come, and all else of it goes.
+                let pending = if s.tail.is_empty() { None } else { rejoin::Rejoin::new(&s.dir, core::mem::take(&mut s.tail), &[], s.pdf_sent, None, false) };
+                match pending {
+                    Some(r) => {
+                        let live: Vec<(u64, u64)> = r.image_runs().collect();
+                        image_len = live.iter().map(|l| l.0 + l.1.next_multiple_of(PAGE as u64)).max().unwrap_or(0);
+                        free = free_slots(&live, image_len)?;
+                        chain_wipe_but(&s.dir, Some(F_IMAGE));
+                        size_before = image_len;
+                        self.host.checkpoint.page.rejoin = Some(Box::new(r));
+                        tracking = true;
+                    }
+                    None => chain_wipe(&s.dir),
+                }
                 let mut head = Vec::new();
                 put_u64(&mut head, CHAIN_MAGIC);
                 put_u64(&mut head, s.tag);
@@ -742,13 +926,31 @@ impl Tex {
                 let mut f = rstex_kpse::open_private_to_update(&file_in(&s.dir, F_INDEX))?;
                 f.write_all(&framed).ok()?;
             }
-            Some(g) => {
+            Some(mut g) => {
+                // The records that did not hold may hold again further on: what they added to the streams is taken in hand before those are cut, and their pages of the image stay where they are.
+                let tail = core::mem::take(&mut g.tail);
+                if !tail.is_empty() {
+                    match rejoin::Rejoin::new(&s.dir, tail, &g.overlay, g.pdf_len, g.held.take(), true) {
+                        Some(r) => {
+                            g.live.extend(r.image_runs());
+                            self.host.checkpoint.page.rejoin = Some(Box::new(r));
+                            tracking = true;
+                        }
+                        None => self.checkpoint_say("pages: the records past this one cannot be read"),
+                    }
+                }
+                // The image file ends where the last page that a record holds does, and the slots below that which none holds are for this run's pages.
+                image_len = g.live.iter().map(|l| l.0 + l.1.next_multiple_of(PAGE as u64)).max().unwrap_or(0);
+                free = free_slots(&g.live, image_len)?;
                 // The index first: a process killed in the middle of this has a chain that ends at the record, and files longer than it says.
-                let mut cuts = vec![(F_INDEX, g.index_end), (F_IMAGE, g.image_end), (F_PDF, g.pdf_stream_len), (F_TERM, g.term_len), (F_RECORDER, g.recorder_len), (F_SYNCTEX, g.synctex_len)];
+                let mut cuts = vec![(F_INDEX, g.index_end), (F_IMAGE, image_len), (F_PDF, g.pdf_stream_len), (F_TERM, g.term_len), (F_RECORDER, g.recorder_len), (F_SYNCTEX, g.synctex_len)];
                 cuts.extend(g.stream_lens.iter().map(|&(id, n)| (F_STREAM + id, n)));
                 for (id, len) in cuts {
                     if let Some(f) = rstex_kpse::open_private_to_update(&file_in(&s.dir, id)) {
-                        f.set_len(len).ok()?;
+                        // The image file may end in the middle of its last slot.
+                        if id != F_IMAGE || f.metadata().ok()?.len() > len {
+                            f.set_len(len).ok()?;
+                        }
                         size_before += len;
                     }
                 }
@@ -760,7 +962,6 @@ impl Tex {
                         }
                     }
                 }
-                image_at = g.image_end;
                 term_len = g.term_len;
                 recorder_len = g.recorder_len;
                 synctex_len = g.synctex_len;
@@ -775,9 +976,10 @@ impl Tex {
         let ck = platform::FileView::new(&s.ck, ck_len as usize)?;
         let chain_file = rstex_kpse::open_private_to_update(&file_in(&s.dir, F_IMAGE))?;
         let bound = self.host.checkpoint.page.bound;
-        let chain = platform::HugeBuf::new_small(bound as usize + (2 << 20))?;
+        // Twice over: the pages of records that a rejoin may yet give back lie in the file beside this run's own.
+        let chain = platform::HugeBuf::new_small(2 * bound as usize + (2 << 20))?;
         let mut base = Base { ck, spans: s.spans, span_at: 0, chain_file, chain, chain_len: 0, overlay, overlay_at: 0, next: Vec::new() };
-        if !base.see_chain(image_at) {
+        if !base.see_chain(image_len) {
             return None;
         }
         let limit = core::mem::offset_of!(Tex, host);
@@ -801,7 +1003,10 @@ impl Tex {
             streams,
             next_stream,
             pdf_sent: s.pdf_sent,
-            image_at,
+            image_len,
+            free,
+            filling: (0, 0),
+            rewritten: Vec::new(),
             term_len,
             recorder_len,
             synctex_len,
@@ -818,6 +1023,10 @@ impl Tex {
             extents: 0,
             per_section: vec![0; POD_SECTIONS.len()],
             compared_per_section: vec![0; POD_SECTIONS.len()],
+            last_record: Vec::new(),
+            new_pages: Vec::new(),
+            tracking,
+            new_bytes: HashMap::new(),
         }))
     }
 
@@ -827,6 +1036,7 @@ impl Tex {
         self.checkpoint_say(&m);
         self.host.checkpoint.page.start = None;
         self.host.checkpoint.page.active = false;
+        self.host.checkpoint.page.rejoin = None;
         self.host.checkpoint.pages_finish();
         self.checkpoint_stop();
     }
@@ -847,11 +1057,26 @@ impl Tex {
             self.checkpoint_disarm_cs(self.v_image.ck.ignore_cs);
         }
         let page = &self.host.checkpoint.page;
-        let every = if page.spacing > 0 { page.spacing } else { MIN_SPACING.max(self.total_pages.max(page.pages_known) / MOST_RECORDS) };
-        if self.total_pages < page.last_page + every {
+        // A run that may come back to what the last run had takes a record where that run has one, and if the last such run did come back, at each page.
+        let (tail, past) = match (&page.rejoin, &page.start) {
+            (Some(r), _) => (r.records_left(), r.past.then_some(r.past_at.max(page.resumed_at))),
+            (None, Some(s)) => (s.go_on.as_ref().map_or(&s.tail[..], |g| &g.tail[..]), s.go_on.as_ref().map(|_| page.resumed_at)),
+            _ => (&[][..], None),
+        };
+        let due = tail.iter().any(|r| r.page == self.total_pages as u64 && r.kind == AT_SWITCH);
+        let every = if !tail.is_empty() && page.dense && past.is_some_and(|from| self.total_pages <= from + rejoin::DENSE_PAGES) {
+            1
+        } else if page.spacing > 0 {
+            page.spacing
+        } else {
+            MIN_SPACING.max(self.total_pages.max(page.pages_known) / MOST_RECORDS)
+        };
+        if !due && self.total_pages < page.last_page + every {
             return;
         }
-        self.pages_record(false);
+        if self.pages_record(AT_SWITCH) && self.host.checkpoint.page.rejoin.is_some() {
+            self.pages_rejoin_try();
+        }
     }
 
     /// A run that will write a chain, restored at `\\@input` in the body of `\\document`: its end is worth a record of its own, which holds as long as the `.aux` stands and needs no first page.  It is `\\ignorespaces`, the last thing
@@ -882,8 +1107,31 @@ impl Tex {
             self.host.checkpoint.page.document_body = 0;
             self.set_eq_type(self.cur_cs, self.cur_cmd);
             let _p = crate::prof_scope!("page checkpoint");
-            self.pages_record(true);
+            if self.pages_record(AT_FETCH) && self.host.checkpoint.page.rejoin.is_some() {
+                self.pages_rejoin_try();
+            }
         }
+    }
+
+    /// A run restored at the preamble, with a chain of which nothing held: its records are kept for a rejoin.
+    pub(super) fn pages_begin_later(&mut self, tail: Vec<Rec>) {
+        if let Some(s) = &mut self.host.checkpoint.page.start {
+            s.tail = tail;
+        }
+    }
+
+    /// `\\end` has found nothing left to do, and `main_control` is about to return: a record of that, for a run that has others.  What a document does at its end, with every page out, is then behind it: LaTeX reads
+    /// the `.aux` again there, which for a book is more than all else that a run from the last page has to do.  It holds as any record does, so as long as nothing that was read has changed, and a rejoin comes to it.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn pages_at_end(&mut self) {
+        let page = &self.host.checkpoint.page;
+        // Not for a document with no record of a page: a record costs a compare of the image, 2.4 M instructions on a document of one page, which is more than what its end takes.
+        if page.verify.is_some() || page.document_body != 0 || page.last_page == 0 || (page.writer.is_none() && page.start.as_ref().is_none_or(|s| s.go_on.is_none())) {
+            return;
+        }
+        let _p = crate::prof_scope!("page checkpoint");
+        self.pages_record(AT_END);
     }
 
     /// `main_control` is about to start: true if what it has to do is what comes after that fetch.
@@ -897,29 +1145,29 @@ impl Tex {
         true
     }
 
-    /// A record, if nothing stands against one here.
-    fn pages_record(&mut self, at_fetch: bool) {
+    /// A record, if nothing stands against one here.  True if there is one.
+    fn pages_record(&mut self, kind: u64) -> bool {
         match self.pages_refusal() {
             Some(Err(why)) => {
                 self.pages_stop(&why);
-                return;
+                return false;
             }
             Some(Ok(why)) => {
                 let m = format!("pages: skip page {}: {}", self.total_pages, why);
                 self.checkpoint_say(&m);
-                return;
+                return false;
             }
             None => {}
         }
         let mut w = match self.host.checkpoint.page.writer.take() {
             Some(w) => w,
             None => {
-                let Some(s) = self.host.checkpoint.page.start.take() else { return };
+                let Some(s) = self.host.checkpoint.page.start.take() else { return false };
                 match self.pages_start_writer(s) {
                     Some(w) => w,
                     None => {
                         self.pages_stop("the chain cannot be written");
-                        return;
+                        return false;
                     }
                 }
             }
@@ -933,14 +1181,25 @@ impl Tex {
                 _ => {
                     self.host.checkpoint.page.writer = Some(w);
                     self.pages_stop("the chain cannot be written");
-                    return;
+                    return false;
                 }
             },
         };
-        let (true, true) = (w.size < self.host.checkpoint.page.bound, w.base.see_chain(w.image_at)) else {
+        // The worker has written the last record's pages: those that went to slots no record held lie where the chain could already be looked at, and are looked at anew.
+        let seen = core::mem::take(&mut w.rewritten).into_iter().all(|(a, b)| w.base.refresh(a, b));
+        let bound = self.host.checkpoint.page.bound;
+        if w.size >= bound {
+            // The records kept for a rejoin take the room that this run's own need: they go, and their slots are for its pages.
+            if let Some(rj) = self.host.checkpoint.page.rejoin.take() {
+                w.given_up(&rj);
+                self.pages_rejoin_note(false);
+            }
+        }
+        let room = w.size < bound || !w.free.is_empty() || w.filling.1 > 0;
+        let (true, true, true) = (room, seen, w.base.see_chain(w.image_len)) else {
             self.host.checkpoint.page.writer = Some(w);
             self.pages_stop("the chain is full");
-            return;
+            return false;
         };
         let mut out = Outgoing { buf, len: 0, full: false };
         self.host.checkpoint.page.last_page = self.total_pages;
@@ -952,7 +1211,7 @@ impl Tex {
         let mut parts: Vec<(u32, usize, usize)> = Vec::with_capacity(8);
         let mut r = Vec::with_capacity(1 << 12);
         put_u64(&mut r, self.total_pages as u64);
-        put_u64(&mut r, at_fetch as u64);
+        put_u64(&mut r, kind);
         // What was observed since.
         let log_len = self.host.world.log.len();
         put_u64(&mut r, log_len as u64);
@@ -980,6 +1239,7 @@ impl Tex {
                 put_u64(&mut inputs, f.pos as u64);
                 put_u64(&mut inputs, obs);
                 put_u64(&mut inputs, xxh64(&f.data[from as usize..f.pos], 0));
+                put_u64(&mut inputs, xxh64(&f.data[f.pos..], 0));
                 count += 1;
             }
         }
@@ -999,6 +1259,9 @@ impl Tex {
         let closed = core::mem::take(&mut self.host.world.closed_outputs);
         put_u64(&mut r, closed.len() as u64);
         for (path, bytes) in closed {
+            if w.tracking {
+                w.new_bytes.entry(path_norm(&path).to_vec()).or_default().extend_from_slice(&bytes);
+            }
             let (id, len) = w.stream_add(path_norm(&path), bytes.len() as u64, true);
             put_bytes(&mut r, &path);
             put_u64(&mut r, id as u64);
@@ -1012,6 +1275,9 @@ impl Tex {
             if let Slot::Out(o) = &mut self.host.files[k] {
                 let bytes = o.journal.as_mut().expect("the refusal looked");
                 let (id, len) = w.stream_add(path_norm(&o.path), bytes.len() as u64, false);
+                if w.tracking && !bytes.is_empty() {
+                    w.new_bytes.entry(path_norm(&o.path).to_vec()).or_default().extend_from_slice(bytes);
+                }
                 if !bytes.is_empty() {
                     parts.push((F_STREAM + id, out.len, bytes.len()));
                     out.push(bytes);
@@ -1090,9 +1356,10 @@ impl Tex {
             }
         }
         let mut extents: Vec<(u64, u64, u64)> = Vec::new();
+        let mut image: Vec<(usize, usize, u64)> = Vec::new();
         let trace = self.host.checkpoint.trace;
         let mut page_buf = [0u8; PAGE];
-        let image_start = out.len;
+        let streams_end = out.len;
         w.base.rewind();
         for &(a, b, _) in &merged_ranges(&w.high, limit) {
             let mut at = a;
@@ -1110,14 +1377,23 @@ impl Tex {
                 if same {
                     w.base.settle(in_chain, None);
                 } else {
-                    let place = w.image_at + (out.len - image_start) as u64;
+                    let place = w.slot();
                     w.base.settle(in_chain, Some(OverPage { img: at, at: place, n: e - at, sum: 0 }));
-                    match extents.last_mut() {
-                        Some(l) if l.0 + l.2 == at as u64 => l.2 += (e - at) as u64,
-                        _ => extents.push((at as u64, place, (e - at) as u64)),
+                    match (extents.last_mut(), image.last_mut()) {
+                        (Some(l), Some(i)) if l.0 + l.2 == at as u64 && l.1 + l.2 == place => {
+                            l.2 += (e - at) as u64;
+                            i.1 += e - at;
+                        }
+                        _ => {
+                            extents.push((at as u64, place, (e - at) as u64));
+                            image.push((out.len, e - at, place));
+                        }
                     }
                     out.push(now);
                     w.pages_changed += 1;
+                    if w.tracking {
+                        w.new_pages.push(at);
+                    }
                     if trace {
                         if let Some(k) = POD_SECTIONS.iter().rposition(|s| s.offset <= at) {
                             w.per_section[k] += 1;
@@ -1128,9 +1404,6 @@ impl Tex {
             }
         }
         w.base.end_of_walk();
-        let image_n = out.len - image_start;
-        parts.push((F_IMAGE, image_start, image_n));
-        w.image_at += image_n as u64;
         w.extents += extents.len() as u64;
         put_u64(&mut r, extents.len() as u64);
         for &(x, y, z) in &extents {
@@ -1146,18 +1419,29 @@ impl Tex {
         }
         let held = self.native_held();
         put_opt(&mut r, held.as_deref());
+        // Which entries of the log are a file that TeX read through a slot.
+        let slot_reads = core::mem::take(&mut self.host.world.slot_reads);
+        put_u64(&mut r, slot_reads.len() as u64);
+        for i in slot_reads {
+            put_u64(&mut r, i as u64);
+        }
         if out.full {
             // Nothing of this record went anywhere, and the streams have lost what they had: no more records.
             self.host.checkpoint.page.writer = Some(w);
             self.pages_stop("a record does not fit");
-            return;
+            return false;
         }
-        w.size += out.len as u64 + r.len() as u64;
+        // The pages have been counted slot by slot.
+        w.size += streams_end as u64 + r.len() as u64;
+        if w.tracking {
+            w.last_record = r.clone();
+        }
         if let Some(tx) = &w.tx {
-            let _ = tx.send(Job { buf: out.buf, parts, record: r });
+            let _ = tx.send(Job { buf: out.buf, parts, record: r, image, page_sums: None });
         }
         w.records += 1;
         self.host.checkpoint.page.writer = Some(w);
+        true
     }
 
     /// A restored run, at a page it did not need: its state against what the writer's was.
@@ -1206,6 +1490,7 @@ impl Tex {
             p.active = false;
             let verifying = p.verify.is_some();
             p.start = None;
+            p.rejoin = None;
             self.host.checkpoint.pages_finish();
             if !verifying {
                 self.checkpoint_stop();
@@ -1222,13 +1507,15 @@ struct Input {
     obs: u64,
     /// Of what was read since the last record.
     hash: u64,
+    /// Of what was left to read.
+    rest: u64,
 }
 
 pub(super) struct Rec {
     index_end: u64,
     page: u64,
-    /// Taken at a fetch, and not at the big switch: `pages_ignorespaces_fetched`.
-    at_fetch: bool,
+    /// Taken at a fetch or at the end, and not at the big switch: `pages_ignorespaces_fetched`, `pages_at_end`.
+    kind: u64,
     log_len: u64,
     obs: Vec<Observation>,
     date_key: i32,
@@ -1256,12 +1543,17 @@ pub(super) struct Rec {
     page_sums: Vec<u64>,
     /// `native_held`, if it changed since the record before.
     held: Option<Vec<u8>>,
+    /// The entries of the log, among this record's, that are a read of a file through a slot of TeX's own.
+    slot_reads: Vec<u64>,
 }
 
 fn rec_decode(b: &[u8], table: &[u8], page_sums: &[u8]) -> Option<Rec> {
     let mut r = In { b, p: 0 };
     let page = r.u64()?;
-    let at_fetch = r.u64()? != 0;
+    let kind = r.u64()?;
+    if kind > AT_END {
+        return None;
+    }
     let log_len = r.u64()?;
     let n = r.count()?;
     let mut obs = Vec::with_capacity(n);
@@ -1272,7 +1564,7 @@ fn rec_decode(b: &[u8], table: &[u8], page_sums: &[u8]) -> Option<Rec> {
     let n = r.count()?;
     let mut inputs = Vec::with_capacity(n);
     for _ in 0..n {
-        inputs.push(Input { slot: r.i32()?, path: r.vec()?, pos: r.u64()?, obs: r.u64()?, hash: r.u64()? });
+        inputs.push(Input { slot: r.i32()?, path: r.vec()?, pos: r.u64()?, obs: r.u64()?, hash: r.u64()?, rest: r.u64()? });
     }
     let n = r.count()?;
     let mut closed = Vec::with_capacity(n);
@@ -1310,6 +1602,11 @@ fn rec_decode(b: &[u8], table: &[u8], page_sums: &[u8]) -> Option<Rec> {
         sums.push(r.u64()?);
     }
     let held = r.opt()?;
+    let n = r.count()?;
+    let mut slot_reads = Vec::with_capacity(n);
+    for _ in 0..n {
+        slot_reads.push(r.u64()?);
+    }
     let mut t = In { b: table, p: 0 };
     let mut parts = Vec::with_capacity(table.len() / 32);
     while t.p < table.len() {
@@ -1320,7 +1617,7 @@ fn rec_decode(b: &[u8], table: &[u8], page_sums: &[u8]) -> Option<Rec> {
     while s.p < page_sums.len() {
         sum_list.push(s.u64()?);
     }
-    Some(Rec { index_end: 0, page, at_fetch, log_len, obs, date_key, inputs, closed, outs, term_len, recorder_len, synctex_len, synctex_waiting, synctex_name, synctex_text, synctex_root, pdf, pdf_len, rebased, extents, full_name, sums, parts, page_sums: sum_list, held })
+    Some(Rec { index_end: 0, page, kind, log_len, obs, date_key, inputs, closed, outs, term_len, recorder_len, synctex_len, synctex_waiting, synctex_name, synctex_text, synctex_root, pdf, pdf_len, rebased, extents, full_name, sums, parts, page_sums: sum_list, held, slot_reads })
 }
 
 /// The sums are against accidents, and what a frame says is checked as a checkpoint's meta part is, before it is used as an index.
@@ -1409,6 +1706,8 @@ pub(super) struct Chain {
     overlay: Vec<OverPage>,
     /// `(page, sums)` of the records past the last that holds, for `RSTEX_PAGE_VERIFY`.
     recs_after: Vec<(i32, Vec<u64>)>,
+    /// Those records themselves, for a run that may come to a state one of them has: `rejoin.rs`.
+    tail: Vec<Rec>,
 }
 
 /// A file the run wrote and closed: from the preamble, in the checkpoint, or from the chain, with what the checkpoint holds of a stream that was open then.
@@ -1445,6 +1744,8 @@ pub(super) enum Found {
     Records(Chain),
     /// Asking the log's questions has told kpathsea something, of a part of the log that does not hold, and the recorder would miss it: `checkpoint_try_restore`.
     Cold,
+    /// A chain none of whose records holds.  A new one may be written, and the run may come to a state that one of these has: `rejoin.rs`.
+    Later(Vec<Rec>),
 }
 
 /// Would this read get the same answer?  As `checkpoint_read_holds` for a whole file, with the bytes if it took them.
@@ -1529,6 +1830,8 @@ impl Tex {
         let Some(lock) = chain_lock(&dir, false) else { return Found::Nothing };
         self.host.checkpoint.page.lock = Some(lock);
         self.host.checkpoint.page.pages_known = chain_length(&dir);
+        self.host.checkpoint.page.dir = Some(dir.clone());
+        self.host.checkpoint.page.dense = std::fs::metadata(platform::path_from_bytes(&[&dir[..], REJOINED_FILE].concat())).is_ok();
         let Some(raw) = rstex_kpse::open_private(&file_in(&dir, F_INDEX)).and_then(|mut f| {
             let mut v = Vec::new();
             f.read_to_end(&mut v).ok().map(|_| v)
@@ -1656,9 +1959,15 @@ impl Tex {
             return Found::Cold;
         }
         if good == 0 {
+            // None holds, as after a change to the `.aux`, which is read before the first of them: the run goes on from the preamble, and may come to what one of them has.
+            if self.pages_rejoin_wanted() && !recs.is_empty() && platform::env_var(b"RSTEX_PAGE_READONLY").is_none() && platform::env_var(b"RSTEX_PAGE_VERIFY").is_none() {
+                return Found::Later(recs);
+            }
             return Found::Nothing;
         }
-        let recs_after: Vec<(i32, Vec<u64>)> = recs[good..].iter().map(|r| (r.page as i32, r.sums.clone())).collect();
+        // The record at the end of the run has the last page's number too, and is none that `pages_take` comes to.
+        let recs_after: Vec<(i32, Vec<u64>)> = recs[good..].iter().filter(|r| r.kind != AT_END).map(|r| (r.page as i32, r.sums.clone())).collect();
+        let tail = if self.pages_rejoin_wanted() { recs.split_off(good) } else { Vec::new() };
         recs.truncate(good);
         // What the last record has open comes back as it is now.
         let mut kept = Vec::new();
@@ -1696,7 +2005,7 @@ impl Tex {
             }
         }
         overlay.sort_by_key(|o| o.img);
-        Found::Records(Chain { dir, recs, obs_base, head_open, kept, overlay, recs_after })
+        Found::Records(Chain { dir, recs, obs_base, head_open, kept, overlay, recs_after, tail })
     }
 
     /// The newest version of each page up to the record, over the preamble's image.  Each page's sum is looked at.
@@ -1739,6 +2048,7 @@ impl Tex {
         p.start = None;
         p.resumed = false;
         p.at_fetch = false;
+        p.at_end = false;
         p.resumed_at = 0;
         p.verify = None;
     }
@@ -1784,6 +2094,7 @@ impl Tex {
             hashed_to: Vec::new(),
             log_sent: obs_base as usize,
             go_on: None,
+            tail: Vec::new(),
         }));
     }
 
@@ -1863,10 +2174,28 @@ impl Tex {
             }
         }
         // Then the disk.  What these files hold now is what the job found, and what `native_restart` has to give back to a run from the start: the partial `.aux` of this record would be another document.
-        if self.v_image.cd.tikzcd_cs != 0 {
-            let others = open_files.iter().filter(|f| f.0 != LOG_FILE).map(|f| f.1);
+        // A rejoin runs the job again too, from the chain, and that run asks the log's questions of what the last run left: so all of it is kept, the log and the PDF as well.
+        self.host.world.keep_all = false;
+        let rejoining = !c.tail.is_empty() && ck.is_some() && platform::env_var(b"RSTEX_PAGE_READONLY").is_none() && platform::env_var(b"RSTEX_PAGE_VERIFY").is_none();
+        if !rejoining {
+            c.tail = Vec::new();
+        }
+        self.host.world.keep_all = rejoining;
+        if self.v_image.cd.tikzcd_cs != 0 || rejoining {
+            let others = open_files.iter().filter(|f| f.0 != LOG_FILE || rejoining).map(|f| f.1);
             for path in meta.closed.iter().map(|c| &c.0[..]).chain(closed_files.iter().map(|c| c.0)).chain(others) {
                 self.host.world.keep_output(path);
+            }
+            if rejoining {
+                if let Some(path) = &c.recs[last].pdf {
+                    self.host.world.keep_output(path);
+                }
+                if let Some(name) = &c.recs[last].synctex_name {
+                    self.host.world.keep_output(name);
+                }
+                if let Some((name, _)) = &recorder {
+                    self.host.world.keep_output(name);
+                }
             }
         }
         if self.host.world.pass.is_some() {
@@ -1912,7 +2241,8 @@ impl Tex {
         if let Some(path) = &rec.pdf {
             let head = meta.pdf.take().map(|p| p.1).unwrap_or_default();
             // The last PDF goes now.  What the output cache wants of it is what comes after this record.
-            self.host.hv.outcache.capture_resumed(path, rec.pdf_len);
+            let moved = self.host.checkpoint.page.moved;
+            self.host.hv.outcache.capture_resumed(path, rec.pdf_len, (moved.by, moved.from, moved.common));
             if !self.host.world.pdf_made(path) {
                 return false;
             }
@@ -1936,7 +2266,8 @@ impl Tex {
             self.kpse_set_program_enabled(rstex_kpse::KPSE_PK_FORMAT, true, crate::pdfship::KPSE_SRC_COMPILE);
         }
         self.host.checkpoint.page.resumed = true;
-        self.host.checkpoint.page.at_fetch = rec.at_fetch;
+        self.host.checkpoint.page.at_fetch = rec.kind == AT_FETCH;
+        self.host.checkpoint.page.at_end = rec.kind == AT_END;
         self.host.checkpoint.page.resumed_at = rec.page as i32;
         self.host.checkpoint.page.last_page = rec.page as i32;
         self.host.world.terminal_write(&meta.term);
@@ -1981,7 +2312,7 @@ impl Tex {
         let (pdf_sent, index_end, term_len) = (rec.pdf_len, rec.index_end, rec.term_len);
         let log_sent = log.len();
         self.pages_recording_on(log, in_obs, written, open_paths);
-        let image_end = c.recs.iter().flat_map(|r| r.extents.iter()).map(|e| e.1 + e.2).max().unwrap_or(0);
+        let live: Vec<(u64, u64)> = c.recs.iter().flat_map(|r| r.extents.iter()).map(|e| (e.1, e.2)).collect();
         let high = self.pages_ranges();
         self.host.checkpoint.page.start = Some(Box::new(WriterStart {
             dir: c.dir,
@@ -1995,10 +2326,11 @@ impl Tex {
             pdf_sent,
             hashed_to,
             log_sent,
+            tail: Vec::new(),
             go_on: Some(GoOn {
                 records: n as u32,
                 index_end,
-                image_end,
+                live,
                 term_len,
                 pdf_stream_len,
                 recorder_len,
@@ -2008,6 +2340,9 @@ impl Tex {
                 open_streams,
                 overlay: c.overlay,
                 rebased,
+                tail: core::mem::take(&mut c.tail),
+                pdf_len: pdf_sent,
+                held: c.recs[..=last].iter().rev().find_map(|r| r.held.clone()),
             }),
         }));
         true
@@ -2081,7 +2416,27 @@ mod tests {
         put_opt(&mut r, None);
         put_u64(&mut r, 0); // sums
         put_opt(&mut r, None); // what the native path's memos hold
+        put_u64(&mut r, 0); // reads through a slot
         r
+    }
+
+    #[test]
+    fn a_record_is_written_as_it_was_read() {
+        let r = record(12, 4, Some((b"a.tex", 77)), &[(2, 5), (3, 6)]);
+        let rec = rec_decode(&r, &[], &[]).unwrap();
+        assert_eq!(rec.encode(), r, "what a rejoin writes of a record is what `pages_record` wrote");
+    }
+
+    #[test]
+    fn the_slots_no_record_holds() {
+        let p = PAGE as u64;
+        // Two runs that touch, one of them ending in the middle of a slot, and a gap before and after.
+        let free = free_slots(&[(2 * p, p), (3 * p, 100), (8 * p, 2 * p)], 12 * p).unwrap();
+        assert_eq!(free.into_iter().collect::<Vec<_>>(), vec![(0, 2 * p), (4 * p, 4 * p), (10 * p, 2 * p)]);
+        assert!(free_slots(&[(100, p)], 12 * p).is_none(), "pages that lie on no slot");
+        assert!(free_slots(&[], 0).unwrap().is_empty());
+        let mut all = vec![(4 * p, p), (0, p), (p, p), (5 * p, 2 * p)];
+        assert_eq!(free_runs(&mut all).into_iter().collect::<Vec<_>>(), vec![(0, 2 * p), (4 * p, 3 * p)]);
     }
 
     #[test]
@@ -2118,7 +2473,7 @@ mod tests {
     #[test]
     fn what_a_record_read_is_judged_part_by_part() {
         let data = b"one\ntwo\nthree\n".to_vec();
-        let input = |pos: u64, from: usize| Input { slot: 65, path: Vec::new(), pos, obs: 9, hash: xxh64(&data[from..pos as usize], 0) };
+        let input = |pos: u64, from: usize| Input { slot: 65, path: Vec::new(), pos, obs: 9, hash: xxh64(&data[from..pos as usize], 0), rest: 0 };
         let mut to = HashMap::new();
         assert!(read_part_holds(&input(4, 0), &data, &mut to));
         assert!(read_part_holds(&input(8, 4), &data, &mut to));
@@ -2133,7 +2488,7 @@ mod tests {
         let mut to = HashMap::new();
         assert!(!read_part_holds(&input(14, 0), &data[..10], &mut to));
         let last = b"no end";
-        let x = Input { slot: 65, path: Vec::new(), pos: 6, obs: 9, hash: xxh64(last, 0) };
+        let x = Input { slot: 65, path: Vec::new(), pos: 6, obs: 9, hash: xxh64(last, 0), rest: 0 };
         assert!(read_part_holds(&x, last, &mut HashMap::new()));
         assert!(!read_part_holds(&x, b"no end, and more", &mut HashMap::new()));
     }

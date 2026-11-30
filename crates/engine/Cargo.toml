@@ -22,6 +22,9 @@ tight_heap = []
 timing = []
 # VERSION_STRING is the oracle's, so that no output differs by the banner: `cargo build --release -p rstex --features rstex-engine/oracle-banner --target-dir target/oracle-banner`, then tests/corpus/run.py compare, whose L6 line must count none 'equal but for the version string'.  Never in a shipped build.
 oracle-banner = []
+# `get_avail` leaves a mark in the `info` half of a new one-word node, and reading that mark ends the run: `raw::STALE`.  A rejoin, `checkpoint/pages/rejoin.rs`, rests on no such read being made, and
+# the test suites run on such a build say so: `cargo build --release -p rstex --features rstex-engine/stale_audit --target-dir target/stale-audit`.  Never in a shipped build.
+stale_audit = []
 # The sampler, counters and phases of tools/prof/.  Never in a shipped build: see src/prof.rs.
 prof = ["rstex-kpse/prof"]
 # `\message{rstexprobe NAME}` dumps eqtb and the registers, to establish what a real diagram changes: src/native_probe.rs.  Never in a shipped build.

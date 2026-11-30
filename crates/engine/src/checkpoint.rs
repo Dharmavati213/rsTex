@@ -542,6 +542,7 @@ impl World {
         self.recording = false;
         self.journal_recorder = false;
         self.log = Vec::new();
+        self.slot_reads = Vec::new();
         self.closed_outputs = Vec::new();
         self.open_outputs = Vec::new();
         self.written = Vec::new();
@@ -1647,11 +1648,16 @@ impl Tex {
                 let log = core::mem::take(&mut meta.log);
                 let inputs = meta.inputs.clone();
                 let pdf_sent = meta.pdf.as_ref().map_or(0, |p| p.1.len() as u64);
-                if !self.checkpoint_restore_host(meta, now, open_data) {
+                let later = match found {
+                    pages::Found::Later(recs) if ck.is_some() => recs,
+                    _ => Vec::new(),
+                };
+                if !self.checkpoint_restore_host(meta, now, open_data, !later.is_empty()) {
                     self.checkpoint_say("the files could not be made again");
                     return Restored::ColdImageDirty;
                 }
                 self.pages_begin(key, tag, ck, spans, log, &inputs, pdf_sent);
+                self.pages_begin_later(later);
             }
         }
         self.checkpoint_refresh_clock(now);
@@ -1875,12 +1881,16 @@ impl Tex {
 
     /// Host's state, field by field: the files come back open and at their places, the terminal and the side files get what the
     /// preamble gave them.  A module's `HVars` that is not here starts empty, by design: `pdffont.rs` and `ext.rs` replay from the image what they need.
-    fn checkpoint_restore_host(&mut self, meta: Meta, now: (i32, i32, i32, i32), open_data: Vec<(i32, Vec<u8>)>) -> bool {
-        // What these hold now is what the job found, and what `native_restart` has to give back.
-        if self.v_image.cd.tikzcd_cs != 0 {
-            let others = meta.outputs.iter().filter(|o| o.0 != LOG_FILE).map(|o| &o.1[..]);
+    fn checkpoint_restore_host(&mut self, meta: Meta, now: (i32, i32, i32, i32), open_data: Vec<(i32, Vec<u8>)>, rejoin: bool) -> bool {
+        // What these hold now is what the job found, and what `native_restart` has to give back.  The run that follows a rejoin asks the log's questions of them too, and of the PDF, which the output cache reads.
+        self.host.world.keep_all = rejoin;
+        if self.v_image.cd.tikzcd_cs != 0 || rejoin {
+            let others = meta.outputs.iter().filter(|o| o.0 != LOG_FILE || rejoin).map(|o| &o.1[..]);
             for path in meta.closed.iter().map(|c| &c.0[..]).chain(others) {
                 self.host.world.keep_output(path);
+            }
+            if let (true, Some(pdf)) = (rejoin, &meta.pdf) {
+                self.host.world.keep_output(&pdf.0);
             }
         }
         if self.host.world.pass.is_some() {
@@ -2037,7 +2047,10 @@ impl Tex {
         } else if self.pages_long_way_to_go() {
             self.image_collapse_hot();
         }
-        self.main_control();
+        // A record taken where `main_control` ended has nothing left for it.
+        if !self.host.checkpoint.page.at_end {
+            self.main_control();
+        }
         crate::prof_phase!("main_control left");
         self.final_cleanup();
         self.close_files_and_terminate();

@@ -195,6 +195,8 @@ impl Tex {
         } else {
             self.avail = self.link(p);
             self.set_link(p, NULL);
+            #[cfg(feature = "stale_audit")]
+            self.mem[p].set_lh(crate::raw::STALE);
             self.dyn_used += 1;
             p
         }

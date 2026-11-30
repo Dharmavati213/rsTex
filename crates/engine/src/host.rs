@@ -391,6 +391,11 @@ pub struct World {
     pub taint_reason: &'static str,
     /// The `log` entry of each file slot's `Read`, while recording.
     pub(crate) in_obs: Vec<usize>,
+    /// The `log` entries whose answer went to TeX itself, since the last page record: such a `Read`, of a file that it reads through a slot, and what a primitive asked that makes tokens of the answer,
+    /// `for_tex_since`.  What TeX makes of one is all in the image; what the rest of the program reads, a picture or a font's file, may wait in Host for a later page.
+    pub(crate) slot_reads: Vec<usize>,
+    /// Every file that the run opens to write is kept as it was, for a run that may follow in this process: `checkpoint/pages/rejoin.rs`.
+    pub(crate) keep_all: bool,
     /// The `\\openout` streams open now, and all those of the run.
     pub(crate) open_outputs: Vec<Vec<u8>>,
     pub(crate) written: Vec<Vec<u8>>,
@@ -1072,6 +1077,14 @@ impl World {
     pub fn write_and_publish(&mut self, path: &[u8], bytes: &[u8]) -> bool {
         let tmp = [path, b".rstex-tmp"].concat();
         std::fs::write(path_of(&tmp), bytes).is_ok() && platform::publish(&tmp, path).is_ok()
+    }
+
+    /// What the log has gained since it had `asked` entries was asked by a primitive that makes tokens of the answer and keeps nothing else of it, `\\pdffilesize`, `\\pdffilemoddate`, `\\pdfmdfivesum`, `\\pdffiledump`,
+    /// the look for the file among it: `slot_reads`.
+    pub fn for_tex_since(&mut self, asked: usize) {
+        if self.recording {
+            self.slot_reads.extend(asked..self.log.len());
+        }
     }
 
     /// Reads a whole file into memory, and records it for the `.fls` file.
@@ -2454,6 +2467,7 @@ impl Tex {
         self.host.world.recorder_record_input(&shown);
         if self.host.world.recording {
             self.host.world.in_obs[f as usize] = self.host.world.log.len() - 1;
+            self.host.world.slot_reads.push(self.host.world.log.len() - 1);
         }
         self.host.files[f as usize] = slot;
         // An empty file gives -1 here, and read_font_info then finds the file bad.
@@ -2475,7 +2489,7 @@ impl Tex {
         }
         let main_output = f == PDF_FILE || f == DVI_FILE;
         self.host.world.pass_note_output(&path, main_output);
-        if f >= write_file(0) && self.v_image.cd.tikzcd_cs != 0 {
+        if (f >= write_file(0) && self.v_image.cd.tikzcd_cs != 0) || self.host.world.keep_all {
             self.host.world.keep_output(&path);
         }
         let side_file = f >= write_file(0) || f == DVI_FILE;

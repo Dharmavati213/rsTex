@@ -569,8 +569,26 @@ impl HVars {
     /// The same for a run that resumes at a page record, with the PDF's first `pdf_len` bytes from the chain.  The streams in those bytes are not read, and stay in the next index, so that a later
     /// run that resumes further back finds them.  As a rule they are where the old file has them, since it was the run before that left both.  If not, as after an edit that has been undone, an
     /// entry fails its sum when it is asked for, and the stream is deflated: nothing here is taken on trust.
-    pub fn capture_resumed(&mut self, path: &[u8], pdf_len: u64) {
-        self.capture_from(path, pdf_len);
+    ///
+    /// After a rejoin, `checkpoint/pages/rejoin.rs`, the file on the disk is still the last run's, and the chain describes another: what the old file has at `from` or after lies `by` further on in it, and what it has
+    /// between `common` and `from` is not in it at all.
+    pub fn capture_resumed(&mut self, path: &[u8], pdf_len: u64, (by, from, common): (i64, u64, u64)) {
+        if from == 0 {
+            self.capture_from(path, pdf_len);
+        } else if (pdf_len as i64) < from as i64 + by {
+            // A record before the place where the old file's bytes come again: only what the two files have in common lies behind it as the index says.
+            self.capture_from(path, common.min(pdf_len));
+        } else {
+            self.capture_from(path, (pdf_len as i64 - by) as u64);
+            if let Some(old) = &mut self.old {
+                old.behind.retain(|(_, l)| l.off + l.len <= common || l.off >= from);
+                for (_, l) in old.behind.iter_mut() {
+                    if l.off >= from {
+                        l.off = (l.off as i64 + by) as u64;
+                    }
+                }
+            }
+        }
         self.keep_behind();
     }
 
