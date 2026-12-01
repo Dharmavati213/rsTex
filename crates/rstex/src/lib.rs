@@ -950,13 +950,17 @@ fn set_restart(t: &mut Tex, args: &[Vec<u8>]) {
     let again = args.to_vec();
     t.host.hv.native.restart = Some(Box::new(move |written, why| {
         rstex_kpse::reset_global();
-        std::process::exit(run_job(again, None, Some(Second::PathOff(written, why))))
+        let code = run_job(again, None, Some(Second::PathOff(written, why)));
+        rstex_kpse::keep_dirs();
+        std::process::exit(code)
     }));
     // And how a rejoin runs it again, `checkpoint/pages/rejoin.rs`: as it is, from the chain that the first run has left.
     let again = args.to_vec();
     t.pages_rejoin_set_restart(Box::new(move |written, moved, before| {
         rstex_kpse::reset_global();
-        std::process::exit(run_job(again, None, Some(Second::Rejoined(written, moved, before))))
+        let code = run_job(again, None, Some(Second::Rejoined(written, moved, before)));
+        rstex_kpse::keep_dirs();
+        std::process::exit(code)
     }));
 }
 
