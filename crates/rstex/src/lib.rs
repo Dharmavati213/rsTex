@@ -1171,6 +1171,8 @@ fn config_bytes(o: &Options, init: &Init) -> Vec<u8> {
 
 /// What a panic says.  It ends the process then, with `panic = "abort"`, and so a core dump where there are such: nothing that the log's buffer holds gets out.
 pub fn panic_message(info: &std::panic::PanicHookInfo<'_>) {
+    // A picture made ahead of its turn that came to this is the engine's to make again, if it is ever written: this does not return on such a thread.
+    rstex_engine::spec::panic_on_a_picture_thread();
     let m = format!("rstex: internal error: {info}\nThis is a bug in rstex, not in the document.\n");
     platform::write_stderr(m.as_bytes());
 }
