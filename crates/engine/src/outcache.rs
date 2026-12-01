@@ -841,6 +841,11 @@ impl HVars {
         Some(hash128(data, SEED_PNG) ^ hash128(&p, SEED_PARAMS).rotate_left(1))
     }
 
+    /// The old index has an image of this key: `image_lookup` may find it.
+    pub fn image_known(&self, key: u128) -> bool {
+        self.old.as_ref().is_some_and(|old| old.images.binary_search_by(|e| e.key.cmp(&key)).is_ok())
+    }
+
     pub fn image_lookup(&mut self, key: u128) -> Option<ImageHit> {
         let old = self.old.as_ref()?;
         let i = old.images.binary_search_by(|e| e.key.cmp(&key)).ok()?;
