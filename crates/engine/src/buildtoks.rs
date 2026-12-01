@@ -1028,6 +1028,13 @@ impl Tex {
 
     /// External: texmfmp.c, \pdffilesize
     pub fn getfilesize(&mut self, s: i32) {
+        // What this asks of the world goes into tokens and nowhere else: `World::for_tex_since`.
+        let asked = self.host.world.log.len();
+        self.getfilesize_of(s);
+        self.host.world.for_tex_since(asked);
+    }
+
+    fn getfilesize_of(&mut self, s: i32) {
         let Some(file_name) = self.buildtoks_find_input_file(s) else {
             return; // empty string
         };
@@ -1039,6 +1046,13 @@ impl Tex {
 
     /// External: texmfmp.c, \pdffilemoddate
     pub fn getfilemoddate(&mut self, s: i32) {
+        // What this asks of the world goes into tokens and nowhere else: `World::for_tex_since`.
+        let asked = self.host.world.log.len();
+        self.getfilemoddate_of(s);
+        self.host.world.for_tex_since(asked);
+    }
+
+    fn getfilemoddate_of(&mut self, s: i32) {
         let Some(file_name) = self.buildtoks_find_input_file(s) else {
             return; // empty string
         };
@@ -1053,6 +1067,13 @@ impl Tex {
 
     /// External: texmfmp.c, \pdffiledump
     pub fn getfiledump(&mut self, s: i32, offset: i32, length: i32) {
+        // What this asks of the world goes into tokens and nowhere else: `World::for_tex_since`.
+        let asked = self.host.world.log.len();
+        self.getfiledump_of(s, offset, length);
+        self.host.world.for_tex_since(asked);
+    }
+
+    fn getfiledump_of(&mut self, s: i32, offset: i32, length: i32) {
         if length == 0 {
             return; // empty result string
         }
@@ -1082,6 +1103,13 @@ impl Tex {
 
     /// External: texmfmp.c, \pdfmdfivesum
     pub fn getmd5sum(&mut self, s: i32, file: bool) {
+        // What this asks of the world goes into tokens and nowhere else: `World::for_tex_since`.
+        let asked = self.host.world.log.len();
+        self.getmd5sum_of(s, file);
+        self.host.world.for_tex_since(asked);
+    }
+
+    fn getmd5sum_of(&mut self, s: i32, file: bool) {
         let digest;
         if file {
             let Some(file_name) = self.buildtoks_find_input_file(s) else {

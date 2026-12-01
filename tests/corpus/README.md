@@ -132,6 +132,9 @@ python3 -I tests/corpus/snapshot/pages.py verify --engine BIN --docs 'ladder/17-
 python3 -I tests/corpus/snapshot/pages.py gate --engine BIN
 python3 -I tests/corpus/snapshot/pages.py gate --engine BIN --keep-pdf
 $S --filter '^(ladder/|user/|arxiv/math\.AG/)'
+# and the tables of checkpoint/pages/iso.rs against what the engine leaves in a node: a build with the marks, which wants no note
+cargo build --release -p rstex --features rstex-engine/stale_marks --target-dir target/stale-marks
+python3 -I tests/corpus/snapshot/pages.py walk --engine target/stale-marks/release/rstex
 python3 -I tests/corpus/snapshot/run_snapshot.py --engine W --cold-engine "W --no-snapshot"
 
 # Runs until stable, and builds killed at random

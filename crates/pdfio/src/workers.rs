@@ -11,6 +11,9 @@
 //!
 //! Two kinds of stream go through one pool, each with slots of its own: the PDF's zlib streams, and the gzip members of SyncTeX's file, which is written apart from the PDF and
 //! whose owner settles at other moments.
+//!
+//! A stream that another thread is deflating already gets a slot too, [`DeflatePool::promise`], which that thread fills by
+//! [`Promise::keep`] with what [`Hands::zlib`] made: the same bytes, by the same call, as a thread of the pool makes.
 
 use crate::flate::{Deflater, gzip_member};
 use std::collections::VecDeque;
@@ -44,6 +47,8 @@ struct State {
     /// Threads waiting for work.
     idle: usize,
     closing: bool,
+    /// A [`Promise`] went away unkept: its thread is gone, and so is the stream.
+    lost: bool,
 }
 
 #[derive(Default)]
@@ -58,19 +63,26 @@ struct Shared {
 /// A thread's deflater, and the space it writes in: that is big, since it grows by 32 KiB at a time, and the stream it
 /// holds is mostly small, so what is kept is a copy, and the space is used again with its pages already there.
 #[derive(Default)]
-struct Hands {
+pub struct Hands {
     deflater: Option<Deflater>,
     scratch: Vec<u8>,
 }
 
 impl Hands {
     fn deflate(&mut self, job: &Job) -> Vec<u8> {
-        self.scratch.clear();
         if job.kind == GZIP {
+            self.scratch.clear();
             gzip_member(&mut self.deflater, &job.input, job.level, &mut self.scratch);
+            self.scratch.as_slice().to_vec()
         } else {
-            Deflater::whole(&mut self.deflater, &job.input, job.level, &mut self.scratch);
+            self.zlib(&job.input, job.level)
         }
+    }
+
+    /// One whole zlib stream, as every thread of the pool makes it and as [`Promise::keep`] wants it.
+    pub fn zlib(&mut self, input: &[u8], level: i32) -> Vec<u8> {
+        self.scratch.clear();
+        Deflater::whole(&mut self.deflater, input, level, &mut self.scratch);
         self.scratch.as_slice().to_vec()
     }
 }
@@ -110,6 +122,36 @@ fn worker(shared: Arc<Shared>) {
         };
         let out = hands.deflate(&job);
         shared.finished(job, out);
+    }
+}
+
+/// A slot of [`DeflatePool::promise`], and the duty to fill it.
+pub struct Promise {
+    shared: Arc<Shared>,
+    slot: usize,
+    kept: bool,
+}
+
+impl Promise {
+    /// The slot's bytes: what [`Hands::zlib`] made of the stream at its level.
+    pub fn keep(mut self, out: Vec<u8>) {
+        self.kept = true;
+        let mut s = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.done[ZLIB][self.slot] = Some(out);
+        s.unfinished[ZLIB] -= 1;
+        drop(s);
+        self.shared.slot_done.notify_one();
+    }
+}
+
+impl Drop for Promise {
+    /// Unkept, its thread has panicked in a build that unwinds: the owner must not wait for the slot for ever, and
+    /// [`DeflatePool::finish_all`] panics in its turn.  With `panic = "abort"` the process has ended before this.
+    fn drop(&mut self) {
+        if !self.kept {
+            self.shared.state.lock().unwrap_or_else(|e| e.into_inner()).lost = true;
+            self.shared.slot_done.notify_one();
+        }
     }
 }
 
@@ -170,6 +212,16 @@ impl DeflatePool {
         }
     }
 
+    /// The next slot, for a stream that another thread is deflating already and will hand over by [`Promise::keep`].
+    /// `finish_all` waits for it as for the others, and it is in no queue: nothing here can do that thread's work.
+    pub fn promise(&mut self) -> Promise {
+        let mut s = self.shared.state.lock().expect("no thread panics holding this");
+        let slot = s.done[ZLIB].len();
+        s.done[ZLIB].push(None);
+        s.unfinished[ZLIB] += 1;
+        Promise { shared: Arc::clone(&self.shared), slot, kept: false }
+    }
+
     /// Deflates one stream from the queue on this thread.  False if the queue is empty.
     fn help(&mut self) -> bool {
         let job = {
@@ -197,6 +249,7 @@ impl DeflatePool {
         while self.help() {}
         let mut s = self.shared.state.lock().expect("no thread panics holding this");
         while s.unfinished[kind] > 0 {
+            assert!(!s.lost, "a thread that had promised a stream is gone");
             s = self.shared.slot_done.wait(s).expect("no thread panics holding this");
         }
         core::mem::take(&mut s.done[kind]).into_iter().map(|d| d.expect("all are done")).collect()

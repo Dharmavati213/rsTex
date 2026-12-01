@@ -133,6 +133,9 @@ impl Tex {
                         (VMODE, STOP) => {
                             // this is the only way out
                             if self.its_all_over() {
+                                if self.host.checkpoint.page.active {
+                                    self.pages_at_end();
+                                }
                                 return;
                             }
                         }

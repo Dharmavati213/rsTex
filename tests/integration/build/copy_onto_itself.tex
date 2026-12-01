@@ -1,0 +1,37 @@
+% mode: plain
+% \setbox N=\copy N, which build.rs does without a copy where §1255 would free the box: at the level it was made, and \global.  At another level the old box
+% comes back with the group, so both are there.  A box above 255, a void one, \tracingassigns, and marks, links and leaders inside.
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\showboxbreadth=1000 \showboxdepth=1000 \tracingonline=1 \pdfoutput=1
+\def\fill#1{\setbox#1=\vbox{\hsize=120pt \noindent Two lines of text\mark{m}\vadjust{\kern 1pt} with $a^2+b$ a formula and a rule \vrule width 2pt
+  \leaders\hbox to 5pt{\hss.\hss}\hfil\break and \pdfstartlink user{/Subtype/Link}a link\pdfendlink\ at the end\pdfdest num 3 xyz\par\penalty 7 \vskip 2pt plus 1fil}}
+\fill1
+\setbox1=\copy1 \ht1=20pt \setbox1=\copy1 \dp1=3pt
+\showbox1
+% a level deeper: the copy is a second box, and the first comes back
+\begingroup
+  \setbox1=\copy1 \wd1=50pt \setbox1=\copy1 \ht1=1pt
+  \showbox1
+  \global\setbox1=\copy1
+  \showbox1
+\endgroup
+\showbox1
+% \global at the outer level, and from a group over a box of that group
+\fill2 \global\setbox2=\copy2 \showbox2
+\begingroup \fill2 \global\setbox2=\copy2 \dp2=9pt \endgroup \showbox2
+\begingroup \setbox2=\hbox{inner} \begingroup \global\setbox2=\copy2 \endgroup \showbox2 \endgroup \showbox2
+% a void box, another register, a register past 255
+\setbox3=\copy3 \showbox3
+\setbox3=\copy1 \setbox3=\copy3 \showbox3
+\fill{300} \setbox300=\copy300 \ht300=2pt \showbox300
+\begingroup \setbox300=\copy300 \global\setbox300=\copy300 \endgroup \showbox300
+% under \tracingassigns
+\tracingassigns=1 \setbox4=\hbox{x} \setbox4=\copy4 \global\setbox4=\copy4 \tracingassigns=0
+% \globaldefs
+\globaldefs=1 \begingroup \setbox5=\hbox{y} \setbox5=\copy5 \endgroup \showbox5 \globaldefs=-1 \global\setbox5=\copy5 \showbox5 \globaldefs=0
+% \afterassignment still comes after it
+\def\after{\message{after: \the\ht1}} \afterassignment\after \setbox1=\copy1
+% and the page
+\shipout\vbox{\box1 \box2 \box3 \box300}
+\showbox1
+\end

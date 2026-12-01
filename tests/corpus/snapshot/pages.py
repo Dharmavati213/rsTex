@@ -12,6 +12,8 @@ r"""Are page records sound?  crates/engine/src/checkpoint/pages.rs.  A mistake t
     python3 -I tests/corpus/snapshot/pages.py verify --engine BIN --docs ID,ID      the state itself, against each later record
     python3 -I tests/corpus/snapshot/pages.py reclaim --engine BIN                  on a build with the feature tight_heap: a heap that runs out of bump space, resumed
     python3 -I tests/corpus/snapshot/pages.py restart --engine BIN                  an error in a cell starts the job again with the native path off, from a record and from a checkpoint: as a run with the path off
+    python3 -I tests/corpus/snapshot/pages.py walk --engine BIN [--docs ID,ID]      the state at every record, walked against itself: all of it is known, and on a build with stale_marks, which halves hold nothing
+    python3 -I tests/corpus/snapshot/pages.py rejoin --engine BIN [--docs ID,ID] [--steps N] [--flags "..."] [--cost --mix letter,space,comment,aux]    a run that comes back to a state the last run had, and takes its later records
 
 --keep-pdf has a run find the PDF that the last one left, as between two runs of a document, and not only the side files: so the output cache of DESIGN section 9 is at work in all of the above, and a run from a record
 has to take what comes after it from there.  A session always does.
@@ -477,10 +479,16 @@ def state(d):
     return res
 
 
-def differs(a, b):
-    """Numbers and the kinds of files only: a document's bytes are not for a report."""
+MEMORY_LINE = re.compile(rb'^ \d+ words of memory out of ', re.M)
+
+
+def differs(a, b, memory=False):
+    """Numbers and the kinds of files only: a document's bytes are not for a report.  With `memory`, the log's line on the words of memory may differ: after a rejoin up to where things lie
+    in memory, `checkpoint/pages/iso.rs`, a run goes on from the last run's state, and how far memory was ever filled is that run's."""
     out = []
     for name in sorted(set(a) | set(b)):
+        if memory and name.endswith('.log') and name in a and name in b and MEMORY_LINE.sub(b'', a[name]) == MEMORY_LINE.sub(b'', b[name]):
+            continue
         if a.get(name) != b.get(name):
             ext = name.rsplit('.', 1)[-1]
             if name not in a or name not in b:
@@ -614,8 +622,8 @@ class World:
         shutil.rmtree(self.root, ignore_errors=True)
 
 
-def judged(ref, ref_run, got, run):
-    d = differs(ref, got)
+def judged(ref, ref_run, got, run, memory=False):
+    d = differs(ref, got, memory)
     if run.stdout != ref_run.stdout:
         d.append('standard output')
     if run.returncode != ref_run.returncode:
@@ -1257,22 +1265,22 @@ def one_world_case(engine, name, change, env, main='adv.tex'):
         ref = state(w.out)
         w.reset_out()
         p = w.run(RSTEX_CHECKPOINT_TRACE='1', **spacing, **env)
-        d = judged(ref, ref_run, state(w.out), p)
+        d = judged(ref, ref_run, state(w.out), p, memory=True)
         used = used_record(p)
         # And once more from what that one left: it has cut the chain and gone on.
         w.reset_out()
         p = w.run(RSTEX_CHECKPOINT_TRACE='1', **spacing, **env)
-        d2 = judged(ref, ref_run, state(w.out), p)
+        d2 = judged(ref, ref_run, state(w.out), p, memory=True)
         # The chain as it was, with the world as it now is, and no writing.
         put(w.ck_dir(), chain)
         w.reset_out()
         p = w.run(RSTEX_PAGE_READONLY='1', **env)
-        d3 = judged(ref, ref_run, state(w.out), p)
+        d3 = judged(ref, ref_run, state(w.out), p, memory=True)
         # The negative control: the last record, whatever the log says.  A case that this gets right as well proves nothing about the log.
         put(w.ck_dir(), chain)
         w.reset_out()
         p = w.run(RSTEX_PAGE_READONLY='1', RSTEX_RESUME_FORCE='1', **env)
-        forced = bool(judged(ref, ref_run, state(w.out), p))
+        forced = bool(judged(ref, ref_run, state(w.out), p, memory=True))
         return name, used, d + d2 + d3, forced
     finally:
         w.remove()
@@ -1603,6 +1611,14 @@ def edit_bytes(data, pos, kind):
                 k = line.find(b' ', 5)
                 if k >= 0:
                     return data[:at + k] + b' indeed' + data[at + k:]
+            elif kind == 'space':
+                # A second space where there is one: other bytes, the same tokens.
+                k = line.find(b' ', 5)
+                if k >= 0:
+                    return data[:at + k] + b'  ' + data[at + k + 1:]
+            elif kind == 'comment':
+                # The line's end is a space, and so is this one before a comment that takes the line's end.
+                return data[:e] + b' % a note' + data[e:]
             elif kind == 'para':
                 return data[:at] + PARA + data[at:]
         at = e + 1
@@ -1701,10 +1717,10 @@ def session(args, engine):
                     break
             res[which] = (passes, after)
         stB, stA = res['B'][1], res['A'][1]
-        d = differs(stB, stA)
+        d = differs(stB, stA, memory=True)
         bad += bool(d)
         for name in stB:
-            if name.endswith('.log') and stB[name] != stA.get(name, b''):
+            if name.endswith('.log') and MEMORY_LINE.sub(b'', stB[name]) != MEMORY_LINE.sub(b'', stA.get(name, b'')):
                 print('    log:', where_logs_differ(stB[name], stA.get(name, b'')))
         pa, pb = res['A'][0], res['B'][0]
         for which, ps in (('A', pa), ('B', pb)):
@@ -1870,6 +1886,171 @@ def restart(args, engine):
     return not bad
 
 
+def rejoin_one(engine, doc_id, flags, seed, steps, cost=False, kinds=('letter', 'space', 'aux', 'comment', 'word', 'letter', 'word', 'para')):
+    """Edits one after another, each kept, on a real document: `(runs that differ, runs that came to a rejoin, forced rejoins that differ, forced rejoins, what was said of a run that differs,
+    rejoins that held only up to where things lie in memory)`.
+    With `cost`, each run that came to a rejoin is counted, and so is the same run with none looked for, from the same cache: the two sums go with the notes."""
+    doc, argv, cwd, env, out, src, root, base0 = corpus_world(engine, doc_id, 'rejoin')
+    argv = [argv[0], *flags.split(), *argv[1:]]
+    try:
+        def run(st, **more):
+            put(out, st)
+            return run_plain(argv, cwd, dict(env, RSTEX_CHECKPOINT_TRACE='1', **more))
+
+        run(base0)
+        run(base0, RSTEX_NO_PAGES='1')
+        t = run(base0, RSTEX_PAGE_INPUTS='1')
+        st = state(out)
+        where = record_lines(t)
+        if not where:
+            return 0, 0, 0, 0, ['no records'], 0
+        rnd = random.Random(seed)
+        bad, came, forced_bad, forced, notes, paired = 0, 0, 0, 0, [], 0
+        sums = {'with': [0.0, 0.0, 0.0], 'without': [0.0, 0.0, 0.0], 'cold': [0.0, 0.0, 0.0], 'n': 0}
+        current = {}
+        for step in range(steps):
+            kind = kinds[step % len(kinds)]
+            if kind == 'aux':
+                # What bookmark's line numbers do to a second pass: another .aux that leaves TeX where it was.
+                name = next((n for n in st if n.endswith('.aux')), None)
+                if name is None:
+                    continue
+                st = dict(st, **{name: st[name] + b'\\relax\n'})
+            else:
+                k0 = rnd.randrange(len(where))
+                edited = None
+                for k in list(range(k0, len(where))) + list(range(k0 - 1, -1, -1)):
+                    _, page, pos, path = where[k]
+                    full = os.path.join(src, path) if not os.path.isabs(path) else path
+                    if not os.path.normpath(full).startswith(src):
+                        continue
+                    with open(full, 'rb') as f:
+                        data = current.get(full) or f.read()
+                    edited = edit_bytes(data, min(pos + rnd.randrange(2000), len(data)), kind)
+                    if edited:
+                        break
+                if not edited:
+                    continue
+                if os.path.islink(full):
+                    os.unlink(full)
+                with open(full, 'wb') as f:
+                    f.write(edited)
+            ref_run = run(st, RSTEX_NO_SNAPSHOT='1')
+            ref = state(out)
+            if kind == 'para':
+                # The negative control: a paragraph more moves what is on the pages after it, and a rejoin forced there has to show.  The cache is put back, and the edit taken out again.
+                cache = state(env['XDG_CACHE_HOME'])
+                p = run(st, RSTEX_REJOIN_FORCE='1')
+                if any('rejoin at page' in line for line in said(p.stderr)):
+                    forced += 1
+                    forced_bad += bool(judged(ref, ref_run, state(out), p, memory=True))
+                # And with no rejoin looked for at all, it is the run that it always was.
+                put(env['XDG_CACHE_HOME'], cache)
+                p = run(st, RSTEX_NO_REJOIN='1')
+                d = judged(ref, ref_run, state(out), p, memory=True)
+                if d or any('rejoin' in line for line in said(p.stderr)):
+                    bad += 1
+                    notes.append((step, 'no rejoin', d))
+                put(env['XDG_CACHE_HOME'], cache)
+                with open(full, 'wb') as f:
+                    f.write(data)
+                continue
+            if kind != 'aux':
+                current[full] = edited
+            cache = state(env['XDG_CACHE_HOME']) if cost else None
+            p = run(st)
+            got = state(out)
+            d = judged(ref, ref_run, got, p, memory=True)
+            rejoined = any('rejoin at page' in line for line in said(p.stderr))
+            came += rejoined
+            paired += rejoined and any('lie elsewhere' in line for line in said(p.stderr))
+            if cost and rejoined:
+                # The same three runs again, counted: cold, with no rejoin looked for, and as it is.
+                after = state(env['XDG_CACHE_HOME'])
+                for which, more in (('cold', {'RSTEX_NO_SNAPSHOT': '1'}), ('without', {'RSTEX_NO_REJOIN': '1'}), ('with', {})):
+                    put(env['XDG_CACHE_HOME'], cache)
+                    for r, _, names in os.walk(env['XDG_CACHE_HOME']):
+                        for n in names:
+                            with open(os.path.join(r, n), 'rb') as f:
+                                f.read()
+                    put(out, st)
+                    c = counted(argv, cwd, dict(env, **more))
+                    for k, key in enumerate(('instr', 'cpu', 'wall')):
+                        sums[which][k] += c[key]
+                sums['n'] += 1
+                put(env['XDG_CACHE_HOME'], after)
+            # And a run with nothing changed, from the chain as that one left it.  Where the edit has moved a page, that run reads another `.aux`, and is held against a cold run that reads it too.
+            ref2, ref2_run = ref, ref_run
+            if kind != 'aux' and any(got.get(n) != st.get(n) for n in set(got) | set(st) if n.endswith(SIDE)):
+                ref2_run = run(got, RSTEX_NO_SNAPSHOT='1')
+                ref2 = state(out)
+            p2 = run(got)
+            d2 = judged(ref2, ref2_run, state(out), p2, memory=True) if kind != 'aux' else []
+            if d or d2:
+                bad += 1
+                notes.append((step, kind, d, d2, [line for line in said(p.stderr) if 'rejoin' in line][:3]))
+            st = ref
+        if cost and sums['n']:
+            n = sums['n']
+            notes.append('the %d runs that came to a rejoin, at the mean: cold %.0f Minstr %.1f ms cpu %.1f ms wall; with none looked for %.0f, %.1f, %.1f; as it is %.0f, %.1f, %.1f'
+                         % (n, *(x / n for x in sums['cold']), *(x / n for x in sums['without']), *(x / n for x in sums['with'])))
+        return bad, came, forced_bad, forced, notes, paired
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def rejoin(args, engine):
+    """A run that comes back to a state the last run had and takes that run's later records: `checkpoint/pages/rejoin.rs`.  Edits that leave each page's nodes as they were, a letter for another, a space more, a comment and a
+    change to the `.aux` that changes nothing, and a word more, after which the state is the last run's only up to where things lie in memory, `checkpoint/pages/iso.rs`: each against a cold run of the document as it then
+    is, and after each a run with nothing changed; with the flags an editor gives too.  Some of them have to come to a rejoin, and some of those after a word more, or this holds nothing.  And a rejoin forced where a
+    paragraph has been added has to differ, or it sees nothing.  The log's line on the words of memory is not compared: `differs`."""
+    cases = [('arxiv/math.AG/1912.07119v3', ''), ('arxiv/math.AG/1912.07119v3', '-synctex=1 -recorder -interaction=nonstopmode -file-line-error'), ('arxiv/math.AG/1501.07625v3', ''), ('ladder/17-class-scrbook', ''), ('arxiv/stat.ML/2002.06694v2', '')]
+    if args.docs:
+        cases = [(d, args.flags or '') for d in args.docs.split(',')]
+    total = [0, 0, 0, 0, 0]
+    kinds = tuple(args.mix.split(',')) if args.cost else ('letter', 'space', 'aux', 'comment', 'word', 'letter', 'word', 'para')
+    with cf.ThreadPoolExecutor(1 if args.cost else args.jobs) as ex:
+        for (doc_id, flags), (bad, came, forced_bad, forced, notes, paired) in zip(cases, ex.map(lambda c: rejoin_one(engine, c[0], c[1], args.seed, args.steps, args.cost, kinds), cases)):
+            print(f'  {doc_id} {flags}: {bad} differ, {came} rejoins, {paired} of them up to where things lie; forced on after a paragraph more: {forced_bad} of {forced} differ {notes}', flush=True)
+            for k, v in enumerate((bad, came, forced_bad, forced, paired)):
+                total[k] += v
+    print(f'rejoin: {total[0]} differ, {total[1]} rejoins, {total[4]} of them up to where things lie; forced: {total[2]} of {total[3]} differ')
+    return total[0] == 0 and (args.cost or (total[1] >= len(cases) and total[2] >= 1 and total[4] >= 1))
+
+
+# What stops the walk of `iso.rs` and is no fault of it: a state it has no table for.
+WALK_STOPS = ('a node of type', 'a whatsit of kind', 'a group of kind', 'a fraction is open', 'a \\left is open', '\\scantokens is being read', 'an alignment is open', 'an insertion is on the page', 'a link goes over the page')
+
+
+def walk(args, engine):
+    """`checkpoint/pages/iso.rs` knows the whole of the state: under `RSTEX_ISO_AUDIT` it walks the state at every record against itself, and every node and token list in use has to be one it came to, or one
+    that nothing names.  A record at which it stops for a state it has no table for is counted and is no failure; one at which its sums do not come out is.  On a build with the feature `stale_marks` it says as
+    well where a half of a node that it compares was never set, or one that it passes by was: there must be none."""
+    docs = (args.docs or 'ladder/17-class-scrbook,arxiv/math.AG/1912.07119v3,arxiv/math.AG/1501.07625v3,arxiv/stat.ML/2002.06694v2').split(',')
+
+    def one(doc_id):
+        doc, argv, cwd, env, out, src, root, base0 = corpus_world(engine, doc_id, 'walk')
+        try:
+            put(out, base0)
+            run_plain(argv, cwd, env)
+            put(out, base0)
+            lines = said(run_plain(argv, cwd, dict(env, RSTEX_PAGE_CK='1', RSTEX_ISO_AUDIT='1', RSTEX_CHECKPOINT_TRACE='1')).stderr)
+            walked = sum(line.startswith('iso: audit at') for line in lines)
+            stopped = [line.split(': ', 2)[2] for line in lines if line.startswith('iso: audit fails')]
+            wrong = [w for w in stopped if not w.startswith(WALK_STOPS)]
+            notes = sorted({line for line in lines if line.startswith('iso: note') and 'in no list' not in line})
+            return walked, len(stopped), wrong, notes
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    ok = True
+    with cf.ThreadPoolExecutor(args.jobs) as ex:
+        for doc_id, (walked, stopped, wrong, notes) in zip(docs, ex.map(one, docs)):
+            print(f'  {doc_id}: {walked} records walked, {stopped} not, {len(wrong)} of those for no good reason, {len(notes)} notes {wrong[:2]} {notes[:4]}', flush=True)
+            ok = ok and walked > 0 and not wrong and not notes
+    return ok
+
+
 def gate(args, engine):
     results = []
     for name, f in (('records', the_records), ('world', world), ('damage', damage), ('damage with SyncTeX', lambda a, e: damage(a, e, ('-synctex=1',))), ('kill', kill), ('kill with SyncTeX', lambda a, e: kill(a, e, ('-synctex=1', '-recorder'))),
@@ -1880,6 +2061,15 @@ def gate(args, engine):
     ok = restart(args, engine)
     print(f'restart: {"pass" if ok else "FAIL"}', flush=True)
     results.append(('restart', ok))
+    docs, flags, steps = args.docs, args.flags, args.steps
+    args.docs, args.flags, args.steps = None, None, 12
+    ok = rejoin(args, engine)
+    print(f'rejoin: {"pass" if ok else "FAIL"}', flush=True)
+    results.append(('rejoin', ok))
+    ok = walk(args, engine)
+    print(f'walk: {"pass" if ok else "FAIL"}', flush=True)
+    results.append(('walk', ok))
+    args.docs, args.flags, args.steps = docs, flags, steps
     args.docs = args.docs or 'ladder/17-class-scrbook,arxiv/math.AG/1912.07119v3,arxiv/math.AG/1501.07625v3,arxiv/stat.ML/2002.06694v2'
     ok = verify(args, engine)
     print(f'verify: {"pass" if ok else "FAIL"}', flush=True)
@@ -1896,7 +2086,7 @@ def gate(args, engine):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('what', choices=['gate', 'records', 'world', 'damage', 'kill', 'together', 'clock', 'session', 'verify', 'reclaim', 'restart'])
+    ap.add_argument('what', choices=['gate', 'records', 'world', 'damage', 'kill', 'together', 'clock', 'session', 'verify', 'reclaim', 'restart', 'rejoin', 'walk'])
     ap.add_argument('--engine', required=True)
     ap.add_argument('-j', '--jobs', type=int, default=4)
     ap.add_argument('--doc')
@@ -1911,12 +2101,13 @@ def main():
     ap.add_argument('--flips', type=int, default=4)
     ap.add_argument('--wait', type=int, default=61)
     ap.add_argument('--keep-pdf', action='store_true', help='a run finds the PDF the last one left')
+    ap.add_argument('--cost', action='store_true', help='for rejoin: what each run that came to one cost, against a cold run and against the run with none looked for; one document at a time, with --mix for the edits')
     args = ap.parse_args()
     global KEEP_PDF
     KEEP_PDF = args.keep_pdf
     os.makedirs(ROOT, exist_ok=True)
     engine = proflib.Engine('new', args.engine)
-    f = {'gate': gate, 'records': the_records, 'world': world, 'damage': damage, 'kill': kill, 'together': together, 'clock': clock, 'session': session, 'verify': verify, 'reclaim': reclaim, 'restart': restart}[args.what]
+    f = {'gate': gate, 'records': the_records, 'world': world, 'damage': damage, 'kill': kill, 'together': together, 'clock': clock, 'session': session, 'verify': verify, 'reclaim': reclaim, 'restart': restart, 'rejoin': rejoin, 'walk': walk}[args.what]
     return 0 if f(args, engine) else 1
 
 

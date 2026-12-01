@@ -61,5 +61,6 @@ pub mod case_memo;
 pub mod session;
 pub mod main;
 pub mod ext;
+pub mod spec;
 pub mod etex;
 pub mod web2c;

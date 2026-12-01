@@ -947,13 +947,45 @@ fn write_all(to_stderr: bool, bytes: &[u8]) {
 
 /// How `native_restart` runs the job a second time: all over, in this process, with the path off.  It leaves the first run's image where it is, on the stack that is under it.
 fn set_restart(t: &mut Tex, args: &[Vec<u8>]) {
-    let args = args.to_vec();
+    let again = args.to_vec();
     t.host.hv.native.restart = Some(Box::new(move |written, why| {
         rstex_kpse::reset_global();
-        let code = run_job(args, None, Some((written, why)));
+        let code = run_job(again, None, Some(Second::PathOff(written, why)));
         rstex_kpse::keep_dirs();
         std::process::exit(code)
     }));
+    // And how a rejoin runs it again, `checkpoint/pages/rejoin.rs`: as it is, from the chain that the first run has left.
+    let again = args.to_vec();
+    t.pages_rejoin_set_restart(Box::new(move |written, moved, before| {
+        rstex_kpse::reset_global();
+        let code = run_job(again, None, Some(Second::Rejoined(written, moved, before)));
+        rstex_kpse::keep_dirs();
+        std::process::exit(code)
+    }));
+}
+
+/// Why the job runs a second time in this process, with what the first run gave the terminal.
+#[derive(Clone, Copy)]
+enum Second {
+    /// `native_restart`: with the native path off, and why.
+    PathOff(u64, &'static str),
+    /// A rejoin: from the last record of the chain that holds, with how the PDF has moved, and whether the rejoin was before what changed, so that this run may come to one after it.
+    Rejoined(u64, (i64, u64, u64), bool),
+}
+
+impl Second {
+    fn apply(self, t: &mut Tex) {
+        match self {
+            Second::PathOff(written, why) => {
+                t.host.world.term_skip = written;
+                t.host.hv.native.restarted = Some(why);
+            }
+            Second::Rejoined(written, moved, before) => {
+                t.host.world.term_skip = written;
+                t.pages_rejoin_second(moved, before);
+            }
+        }
+    }
 }
 
 /// One run, as the command line says.  A session is what `commute` asks of it: `session.rs`.
@@ -965,7 +997,7 @@ pub fn run(args: Vec<Vec<u8>>, session: Option<session::Config>) -> i32 {
 }
 
 /// `second` is what the first run gave the terminal, and why there is a second.  A session has none: what goes wrong in a cell is the user's to hear of.
-fn run_job(args: Vec<Vec<u8>>, session: Option<session::Config>, second: Option<(u64, &'static str)>) -> i32 {
+fn run_job(args: Vec<Vec<u8>>, session: Option<session::Config>, second: Option<Second>) -> i32 {
     rstex_engine::prof_engine_start!();
     let mut o = match parse_options(&args) {
         Ok(o) => o,
@@ -1018,7 +1050,7 @@ fn run_job(args: Vec<Vec<u8>>, session: Option<session::Config>, second: Option<
         }
     }
     // Before the key is made, since a checkpoint holds what it decides.
-    o.no_commute |= second.is_some() || platform::env_var(b"RSTEX_NO_COMMUTE").is_some();
+    o.no_commute |= matches!(second, Some(Second::PathOff(..))) || platform::env_var(b"RSTEX_NO_COMMUTE").is_some();
     o.no_share |= platform::env_var(b"RSTEX_NO_SHARE").is_some();
     if platform::env_var(b"RSTEX_NO_CASE_MEMO").is_some() {
         o.case_memo = 0;
@@ -1075,9 +1107,8 @@ fn run_job(args: Vec<Vec<u8>>, session: Option<session::Config>, second: Option<
     if sessionless {
         set_restart(t, &args);
     }
-    if let Some((written, why)) = second {
-        t.host.world.term_skip = written;
-        t.host.hv.native.restarted = Some(why);
+    if let Some(second) = second {
+        second.apply(t);
     }
     if let Some(config) = config.filter(|_| snapshot) {
         if let Some(key) = t.checkpoint_key(config, config_hash) {
@@ -1101,9 +1132,8 @@ fn run_job(args: Vec<Vec<u8>>, session: Option<session::Config>, second: Option<
                 if sessionless {
                     set_restart(t, &args);
                 }
-                if let Some((written, why)) = second {
-                    t.host.world.term_skip = written;
-                    t.host.hv.native.restarted = Some(why);
+                if let Some(second) = second {
+                    second.apply(t);
                 }
             }
             // The lookups of a checkpoint that did not hold would show in the order of the recorder's lines.
@@ -1145,6 +1175,8 @@ fn config_bytes(o: &Options, init: &Init) -> Vec<u8> {
 
 /// What a panic says.  It ends the process then, with `panic = "abort"`, and so a core dump where there are such: nothing that the log's buffer holds gets out.
 pub fn panic_message(info: &std::panic::PanicHookInfo<'_>) {
+    // A picture made ahead of its turn that came to this is the engine's to make again, if it is ever written: this does not return on such a thread.
+    rstex_engine::spec::panic_on_a_picture_thread();
     let m = format!("rstex: internal error: {info}\nThis is a bug in rstex, not in the document.\n");
     platform::write_stderr(m.as_bytes());
 }

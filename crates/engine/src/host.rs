@@ -373,6 +373,12 @@ impl PassRecord {
 /// What the driver gives for a format's name: its own format, and the directory made for that alone, to remove once the run holds it.  `crates/rstex/src/autofmt.rs`.
 pub type OwnFormat = fn(&[u8]) -> Option<(Vec<u8>, Option<Vec<u8>>)>;
 
+/// What `World::keep_output` saw of a file that the job then makes anew: its bytes, `None` if it was not there, or the file itself under another name.
+pub enum Kept {
+    Bytes(Option<Vec<u8>>),
+    Aside(Vec<u8>),
+}
+
 /// The only path to the operating system.
 #[derive(Default)]
 pub struct World {
@@ -382,7 +388,7 @@ pub struct World {
     /// A command has run or the terminal was read: this run cannot be done over.
     pub done_once: bool,
     /// What each file that the job opened for writing held before, `None` if there was none, while `\\tikzcd` is armed: a second run has to find it.
-    pub kept_outputs: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    pub kept_outputs: Vec<(Vec<u8>, Kept)>,
     /// True while a checkpoint may yet be taken: only then is anything kept.
     pub recording: bool,
     pub log: Vec<Observation>,
@@ -391,6 +397,11 @@ pub struct World {
     pub taint_reason: &'static str,
     /// The `log` entry of each file slot's `Read`, while recording.
     pub(crate) in_obs: Vec<usize>,
+    /// The `log` entries whose answer went to TeX itself, since the last page record: such a `Read`, of a file that it reads through a slot, and what a primitive asked that makes tokens of the answer,
+    /// `for_tex_since`.  What TeX makes of one is all in the image; what the rest of the program reads, a picture or a font's file, may wait in Host for a later page.
+    pub(crate) slot_reads: Vec<usize>,
+    /// Every file that the run opens to write is kept as it was, for a run that may follow in this process: `checkpoint/pages/rejoin.rs`.
+    pub(crate) keep_all: bool,
     /// The `\\openout` streams open now, and all those of the run.
     pub(crate) open_outputs: Vec<Vec<u8>>,
     pub(crate) written: Vec<Vec<u8>>,
@@ -1074,6 +1085,14 @@ impl World {
         std::fs::write(path_of(&tmp), bytes).is_ok() && platform::publish(&tmp, path).is_ok()
     }
 
+    /// What the log has gained since it had `asked` entries was asked by a primitive that makes tokens of the answer and keeps nothing else of it, `\\pdffilesize`, `\\pdffilemoddate`, `\\pdfmdfivesum`, `\\pdffiledump`,
+    /// the look for the file among it: `slot_reads`.
+    pub fn for_tex_since(&mut self, asked: usize) {
+        if self.recording {
+            self.slot_reads.extend(asked..self.log.len());
+        }
+    }
+
     /// Reads a whole file into memory, and records it for the `.fls` file.
     pub fn read(&mut self, path: &[u8]) -> Option<Vec<u8>> {
         let data = self.read_unrecorded(path);
@@ -1388,9 +1407,24 @@ impl World {
 
     /// `path` is about to be opened for writing.
     pub(crate) fn keep_output(&mut self, path: &[u8]) {
+        crate::checkpoint::told_own(path);
         if !self.kept_outputs.iter().any(|k| k.0 == path) {
             let old = std::fs::read(path_of(path)).ok();
-            self.kept_outputs.push((path.to_vec(), old));
+            self.kept_outputs.push((path.to_vec(), Kept::Bytes(old)));
+        }
+    }
+
+    /// `keep_output` for a file that is about to be made anew and is large, the PDF: it is put aside under the name `aside`, on the same file system if that can be, and comes back by
+    /// its name, with nothing of it read or written.  Where it cannot be moved it is read.
+    pub(crate) fn keep_output_aside(&mut self, path: &[u8], aside: &[u8]) {
+        crate::checkpoint::told_own(path);
+        if self.kept_outputs.iter().any(|k| k.0 == path) {
+            return;
+        }
+        if std::fs::rename(path_of(path), path_of(aside)).is_ok() {
+            self.kept_outputs.push((path.to_vec(), Kept::Aside(aside.to_vec())));
+        } else {
+            self.keep_output(path);
         }
     }
 
@@ -1399,8 +1433,9 @@ impl World {
         // The last first: the same file by another spelling then ends as it was first seen.
         for (path, old) in core::mem::take(&mut self.kept_outputs).into_iter().rev() {
             let _ = match old {
-                Some(bytes) => std::fs::write(path_of(&path), bytes),
-                None => std::fs::remove_file(path_of(&path)),
+                Kept::Bytes(Some(bytes)) => std::fs::write(path_of(&path), bytes),
+                Kept::Bytes(None) => std::fs::remove_file(path_of(&path)),
+                Kept::Aside(aside) => std::fs::rename(path_of(&aside), path_of(&path)),
             };
         }
     }
@@ -2462,6 +2497,7 @@ impl Tex {
         self.host.world.recorder_record_input(&shown);
         if self.host.world.recording {
             self.host.world.in_obs[f as usize] = self.host.world.log.len() - 1;
+            self.host.world.slot_reads.push(self.host.world.log.len() - 1);
         }
         self.host.files[f as usize] = slot;
         // An empty file gives -1 here, and read_font_info then finds the file bad.
@@ -2483,7 +2519,7 @@ impl Tex {
         }
         let main_output = f == PDF_FILE || f == DVI_FILE;
         self.host.world.pass_note_output(&path, main_output);
-        if f >= write_file(0) && self.v_image.cd.tikzcd_cs != 0 {
+        if (f >= write_file(0) && self.v_image.cd.tikzcd_cs != 0) || self.host.world.keep_all {
             self.host.world.keep_output(&path);
         }
         let side_file = f >= write_file(0) || f == DVI_FILE;

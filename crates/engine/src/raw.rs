@@ -20,7 +20,7 @@
 //! ```
 //!
 //! The oracle's layout (`texmfmem.h`, little-endian "big TeX"), 16 bytes, where `halfword` is as wide as `integer`, has `lh` and `gr` at 0, `b1` and
-//! `b0` at 0 and 2, and `rh`, `int`, `sc` and `qqqq` at 8.  So `rh` and `sc` are one place there as here, which `do_dest` shows when it reads
+//! `b0` at 0 and 2, and `rh`, `int`, `sc` and `qqqq` at 8.  So `rh` and `sc` are one place there as here, which the oracle's `do_dest` shows when it reads
 //! the width of a destination that never had one (`pdfship/dest_stale_words`).  rstex has 8 bytes.  It keeps `b0` and `b1` on `lh` as the oracle has
 //! them, `int` and `sc` away from them, and `int` and `sc` on `gr`'s low half, where they change it least.  `qqqq` is wider here because
 //! quarterwords are `u16`.
@@ -78,6 +78,11 @@ impl<T: Pod, const N: usize> Pod for A<T, N> {}
 impl<T: Pod, const LO: i32, const N: usize> Pod for AO<T, LO, N> {}
 impl Pod for Word {}
 
+/// Whether `pod_struct!` was given a module's `Vars`.
+pub const fn is_module_vars(name: &str) -> bool {
+    matches!(name.as_bytes(), b"Vars")
+}
+
 /// Declares a `#[repr(C)]` struct whose fields are all [`Pod`], and implements `Pod` for it.
 ///
 /// A module's own state is declared this way in the module's file (see docs/PORTING.md, "Adding a
@@ -104,6 +109,12 @@ macro_rules! pod_struct {
             fn _check<T: $crate::raw::Pod>() {}
             fn _all() { $(_check::<$t>();)* }
         };
+        // No bytes between the fields or after them: a store of the whole struct leaves there what the stack held, and the bytes are in the image, which is summed and compared
+        // (`pages.py verify`).  A module's `Vars` is never stored whole, so its padding stays as the image was made.
+        const _: () = assert!(
+            $crate::raw::is_module_vars(stringify!($name)) || core::mem::size_of::<$name>() == 0 $(+ core::mem::size_of::<$t>())*,
+            concat!("padding in ", stringify!($name), ": give it a field of its own")
+        );
     };
 }
 
@@ -388,6 +399,31 @@ pub union Word {
     raw: u64,
 }
 
+/// Under the feature `stale_audit`: what `get_avail` leaves in the `info` half of a one-word node it hands out, which is otherwise what the node's last life left there.  No font has the number of its upper
+/// half and no character, type or level that of its lower, and no pointer or count is as large, so a read that gives either was of a node whose `info` nothing had set: [`stale_read`].
+#[cfg(any(feature = "stale_audit", feature = "stale_marks"))]
+pub const STALE: i32 = 0x7EAD_BEEF;
+
+/// A node's `info`, or the half of it that `font` and `type` name or the half that `character` and `subtype` name, was read before anything wrote it.
+#[cfg(feature = "stale_audit")]
+#[cold]
+#[inline(never)]
+fn stale_read() -> ! {
+    eprintln!("rstex: stale_audit: the info of a one-word node was read before it was set\n{}", std::backtrace::Backtrace::force_capture());
+    std::process::abort()
+}
+
+#[cfg(feature = "stale_audit")]
+#[inline(always)]
+fn audit(half: u32, upper: bool, lower: bool) {
+    if (upper && half >> 16 == (STALE as u32) >> 16) || (lower && half & 0xFFFF == (STALE as u32) & 0xFFFF && !upper) {
+        stale_read();
+    }
+}
+#[cfg(not(feature = "stale_audit"))]
+#[inline(always)]
+fn audit(_half: u32, _upper: bool, _lower: bool) {}
+
 impl Word {
     pub const ZERO: Word = Word { raw: 0 };
 
@@ -424,7 +460,9 @@ impl Word {
     #[inline(always)]
     pub fn lh(&self) -> i32 {
         // SAFETY: as for `raw`.
-        unsafe { self.hh.lh }
+        let v = unsafe { self.hh.lh };
+        audit(v as u32, true, false);
+        v
     }
     #[inline(always)]
     pub fn set_lh(&mut self, v: i32) {
@@ -433,7 +471,9 @@ impl Word {
     #[inline(always)]
     pub fn b0(&self) -> i32 {
         // SAFETY: as for `raw`.
-        unsafe { self.bb.b0 as i32 }
+        let v = unsafe { self.bb.b0 as i32 };
+        audit((v as u32) << 16, true, false);
+        v
     }
     #[inline(always)]
     pub fn set_b0(&mut self, v: i32) {
@@ -442,7 +482,9 @@ impl Word {
     #[inline(always)]
     pub fn b1(&self) -> i32 {
         // SAFETY: as for `raw`.
-        unsafe { self.bb.b1 as i32 }
+        let v = unsafe { self.bb.b1 as i32 };
+        audit(v as u32, false, true);
+        v
     }
     #[inline(always)]
     pub fn set_b1(&mut self, v: i32) {
@@ -466,6 +508,7 @@ impl Word {
     }
     #[inline(always)]
     pub fn gr(&self) -> f64 {
+        audit((self.raw() >> 32) as u32, true, false);
         // SAFETY: as for `raw`; every bit pattern is a valid f64.
         unsafe { self.gr }
     }
@@ -496,7 +539,9 @@ impl Word {
     #[inline(always)]
     pub fn q2(&self) -> i32 {
         // SAFETY: as for `raw`.
-        unsafe { self.q[2] as i32 }
+        let v = unsafe { self.q[2] as i32 };
+        audit(v as u32, false, true);
+        v
     }
     #[inline(always)]
     pub fn set_q2(&mut self, v: i32) {
@@ -506,7 +551,9 @@ impl Word {
     #[inline(always)]
     pub fn q3(&self) -> i32 {
         // SAFETY: as for `raw`.
-        unsafe { self.q[3] as i32 }
+        let v = unsafe { self.q[3] as i32 };
+        audit((v as u32) << 16, true, false);
+        v
     }
     #[inline(always)]
     pub fn set_q3(&mut self, v: i32) {
@@ -517,6 +564,7 @@ impl Word {
     pub fn qqqq(&self) -> FourQuarters {
         // SAFETY: as for `raw`.
         let q = unsafe { self.q };
+        audit((q[3] as u32) << 16, true, false);
         FourQuarters { b0: q[0] as i32, b1: q[1] as i32, b2: q[2] as i32, b3: q[3] as i32 }
     }
     #[inline(always)]
