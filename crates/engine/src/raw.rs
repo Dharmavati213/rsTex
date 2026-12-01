@@ -20,7 +20,7 @@
 //! ```
 //!
 //! The oracle's layout (`texmfmem.h`, little-endian "big TeX"), 16 bytes, where `halfword` is as wide as `integer`, has `lh` and `gr` at 0, `b1` and
-//! `b0` at 0 and 2, and `rh`, `int`, `sc` and `qqqq` at 8.  So `rh` and `sc` are one place there as here, which `do_dest` shows when it reads
+//! `b0` at 0 and 2, and `rh`, `int`, `sc` and `qqqq` at 8.  So `rh` and `sc` are one place there as here, which the oracle's `do_dest` shows when it reads
 //! the width of a destination that never had one (`pdfship/dest_stale_words`).  rstex has 8 bytes.  It keeps `b0` and `b1` on `lh` as the oracle has
 //! them, `int` and `sc` away from them, and `int` and `sc` on `gr`'s low half, where they change it least.  `qqqq` is wider here because
 //! quarterwords are `u16`.
@@ -78,6 +78,11 @@ impl<T: Pod, const N: usize> Pod for A<T, N> {}
 impl<T: Pod, const LO: i32, const N: usize> Pod for AO<T, LO, N> {}
 impl Pod for Word {}
 
+/// Whether `pod_struct!` was given a module's `Vars`.
+pub const fn is_module_vars(name: &str) -> bool {
+    matches!(name.as_bytes(), b"Vars")
+}
+
 /// Declares a `#[repr(C)]` struct whose fields are all [`Pod`], and implements `Pod` for it.
 ///
 /// A module's own state is declared this way in the module's file (see docs/PORTING.md, "Adding a
@@ -104,6 +109,12 @@ macro_rules! pod_struct {
             fn _check<T: $crate::raw::Pod>() {}
             fn _all() { $(_check::<$t>();)* }
         };
+        // No bytes between the fields or after them: a store of the whole struct leaves there what the stack held, and the bytes are in the image, which is summed and compared
+        // (`pages.py verify`).  A module's `Vars` is never stored whole, so its padding stays as the image was made.
+        const _: () = assert!(
+            $crate::raw::is_module_vars(stringify!($name)) || core::mem::size_of::<$name>() == 0 $(+ core::mem::size_of::<$t>())*,
+            concat!("padding in ", stringify!($name), ": give it a field of its own")
+        );
     };
 }
 

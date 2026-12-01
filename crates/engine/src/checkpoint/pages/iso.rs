@@ -286,6 +286,17 @@ impl<'a> Trace<'a> {
                 break;
             }
         }
+        // And the free nodes of each size, `Tex::free_node`.
+        for size in 1..crate::mem::SIZED {
+            let mut p = img.at(at!(v_mem.sized) + 4 * size as usize);
+            while p != NULL {
+                if p <= LO_MEM_STAT_MAX || p >= lim.0 || known.len() > lim.0 as usize + 2 {
+                    return Err("a list of free nodes is broken".to_string());
+                }
+                known.push((p, size));
+                p = img.rh(p);
+            }
+        }
         known.sort_unstable();
         let mut gaps = Vec::new();
         let mut at = LO_MEM_STAT_MAX + 1;
@@ -1081,7 +1092,7 @@ impl<'a> Trace<'a> {
         // §1005 sets `best_page_break` before §1012 hands it to `fire_up`, and a page begins with `least_page_cost` at `awful_bad`, so that the first box or insertion sets it anew.
         self.typed.insert(at!(best_page_break));
         // Where memory is free and how far it has been filled: the last run's own, which the run goes on with.
-        for (place, n) in [(at!(avail), 4), (at!(rover), 4), (at!(hi_mem_min), 4), (at!(lo_mem_max), 4), (at!(toks_top), 4), (at!(tok_free), 4 * 256)] {
+        for (place, n) in [(at!(avail), 4), (at!(rover), 4), (at!(hi_mem_min), 4), (at!(lo_mem_max), 4), (at!(toks_top), 4), (at!(tok_free), 4 * 256), (at!(v_mem.sized), 4 * crate::mem::SIZED as usize)] {
             self.dead.push((place, place + n));
         }
         Ok(())

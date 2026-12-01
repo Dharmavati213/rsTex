@@ -303,8 +303,7 @@ mod tests {
         let p = t.get_node(3);
         assert_eq!(p, junk);
         assert_eq!(t.link(p), NULL);
-        assert_eq!((t.mem[p + 1].rh(), t.mem[p + 1].lh()), (t.rlink(p), t.llink(p)));
-        assert_eq!(t.rlink(p), t.rover, "as free_node left it, and not the tag");
+        assert_eq!((t.mem[p + 1].rh(), t.mem[p + 1].lh()), (55, 66), "as it was when it was freed, and not the tag");
         let p = t.get_node(2);
         assert_eq!(t.link(p), NULL, "and not the tag");
         Tex::dealloc(t);
