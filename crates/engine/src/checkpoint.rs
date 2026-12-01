@@ -1111,7 +1111,16 @@ impl Tex {
 
     /// A read of `\time`, `\day`, `\month` or `\year`, from `scan_something_internal`.
     pub fn checkpoint_date_read(&mut self, m: i32) {
-        if !self.host.world.recording {
+        // A run that holds its state against a writer's (`pages_verify`) records nothing, and has to come to the flags the writer came to.
+        let recording = self.host.world.recording;
+        if !recording && self.host.checkpoint.page.verifying() {
+            let (sys, seed) = (self.v_image.ck.sys_state, self.v_image.ck.seed_state);
+            if !(0..5).contains(&sys) && seed != 1 && m != INT_BASE + TIME_CODE {
+                self.v_image.ck.date_read = true;
+            }
+            return;
+        }
+        if !recording {
             return;
         }
         let state = self.v_image.ck.sys_state;

@@ -24,8 +24,16 @@ use crate::state::*;
 
 crate::pod_struct! {
     /// POD state private to this module.  Add fields here, not to state.rs.
-    pub struct Vars {}
+    pub struct Vars {
+        /// The free nodes of each size below `SIZED`, through `link`, the last one freed first: `Tex::free_node`.
+        pub sized: A<i32, SIZED_LISTS>,
+    }
 }
+
+/// A node of fewer words than this goes on a list of its size when it is freed, and comes off it when one of that size is wanted.  Every node of a list but a box is one: glue, kerns and
+/// penalties are 4 words, a condition 2, a box 9.
+pub const SIZED: i32 = 16;
+const SIZED_LISTS: usize = SIZED as usize;
 
 /// Non-POD state private to this module, in `self.host`.  Rarely needed.
 #[derive(Default)]
@@ -126,6 +134,31 @@ impl Tex {
     /// there.
     #[inline(always)]
     pub fn get_node_leaf(&mut self, s: i32) -> i32 {
+        // A node of this size that was freed, if there is one: the last freed, which is the one most likely still in the cache.  This is not §143, which takes the node from the ring
+        // wherever it is: where a node lies is then another place than pdfTeX's, which shows in how far `lo_mem_max` grows and in what a read of a word that nothing set finds.
+        if (s as u32) < SIZED as u32 {
+            let p = self.v_mem.sized[s];
+            if p != NULL {
+                self.v_mem.sized[s] = self.link(p);
+                return self.get_node_found(p, s);
+            }
+        }
+        self.ring_node_leaf(s)
+    }
+
+    /// §143 for the ring alone, with none of the lists by size: what a node of 16 words or more is taken by, and one of fewer when its list is empty.
+    pub fn ring_node(&mut self, s: i32) -> i32 {
+        self.ring_node_leaf(s)
+    }
+
+    /// §148 for the ring alone.
+    pub fn ring_free(&mut self, p: i32, s: i32) {
+        self.var_used -= s;
+        self.free_to_ring(p, s);
+    }
+
+    #[inline(always)]
+    fn ring_node_leaf(&mut self, s: i32) -> i32 {
         // §145 Try to allocate within node p and its physical successors, for p = rover
         let p = self.rover;
         debug_assert!(self.node_size(p) > 0, "§145 would merge forever after a free node of size 0");
@@ -204,6 +237,12 @@ impl Tex {
                         }
                     }
                 }
+                // No node of the ring will do.  What lies on the lists by size may, once it is in the ring and put together.
+                if self.sized_to_ring() {
+                    p = self.rover;
+                    more = true;
+                    continue;
+                }
                 if s == 0o10000000000 {
                     return MAX_HALFWORD;
                 }
@@ -268,6 +307,18 @@ impl Tex {
 
     /// §148
     pub fn free_node(&mut self, p: i32, s: i32) {
+        self.var_used -= s;
+        if (s as u32) < SIZED as u32 {
+            // Its `link` is no `empty_flag`, so §145's walk over the free nodes after one of the ring stops at it as at a node in use.
+            self.set_link(p, self.v_mem.sized[s]);
+            self.v_mem.sized[s] = p;
+            return;
+        }
+        self.free_to_ring(p, s);
+    }
+
+    /// §148 itself, but for `var_used`.
+    fn free_to_ring(&mut self, p: i32, s: i32) {
         self.set_node_size(p, s);
         self.set_link(p, EMPTY_FLAG);
         let q = self.llink(self.rover);
@@ -275,7 +326,21 @@ impl Tex {
         self.set_rlink(p, self.rover);
         self.set_llink(self.rover, p);
         self.set_rlink(q, p);
-        self.var_used -= s;
+    }
+
+    /// Every node on a list of its size goes to the ring, where §145 can put it together with its neighbours: before memory grows, and before a format is dumped.  True if there was one.
+    pub fn sized_to_ring(&mut self) -> bool {
+        let mut any = false;
+        for s in 1..SIZED {
+            let mut p = core::mem::replace(&mut self.v_mem.sized[s], NULL);
+            while p != NULL {
+                let next = self.link(p);
+                self.free_to_ring(p, s);
+                any = true;
+                p = next;
+            }
+        }
+        any
     }
 
     /// §149
@@ -581,14 +646,14 @@ mod tests {
     fn get_node_takes_from_the_top_of_the_block() {
         let t = mem_machine();
         let rover = LO_MEM_STAT_MAX + 1;
-        let a = t.get_node(4);
+        let a = t.ring_node(4);
         assert_eq!(a, rover + 1000 - 4);
         assert_eq!(t.link(a), NULL, "§143: this node is now nonempty");
-        let b = t.get_node(9);
+        let b = t.ring_node(9);
         assert_eq!(b, a - 9);
         assert_eq!(ring(t), vec![(rover, 987)]);
         assert_eq!(t.var_used, 20 + 13);
-        t.free_node(a, 4);
+        t.ring_free(a, 4);
         assert_eq!(t.var_used, 20 + 9);
         assert_eq!(ring(t), vec![(rover, 987), (a, 4)]);
         Tex::dealloc(t);
@@ -598,14 +663,14 @@ mod tests {
     fn free_node_goes_just_before_rover() {
         let t = mem_machine();
         let rover = t.rover;
-        let (a, b, c) = (t.get_node(4), t.get_node(4), t.get_node(4));
-        t.free_node(a, 4);
-        t.free_node(c, 4);
+        let (a, b, c) = (t.ring_node(4), t.ring_node(4), t.ring_node(4));
+        t.ring_free(a, 4);
+        t.ring_free(c, 4);
         assert_eq!(ring(t), vec![(rover, 988), (a, 4), (c, 4)]);
-        t.free_node(b, 4);
+        t.ring_free(b, 4);
         assert_eq!(ring(t), vec![(rover, 988), (a, 4), (c, 4), (b, 4)]);
         // §145 merges only what is physically after the block it looks at, and only when asked.
-        let d = t.get_node(6);
+        let d = t.ring_node(6);
         assert_eq!(d, rover + 988 + 12 - 6);
         assert_eq!(t.rover, rover, "the search stopped at the first block, and a is merged into it");
         assert_eq!(ring(t), vec![(rover, 994)]);
@@ -616,35 +681,35 @@ mod tests {
     fn an_exact_fit_takes_the_whole_block_and_one_word_is_never_left() {
         let t = mem_machine();
         let rover = t.rover;
-        let _ = t.get_node(980); // the top of the first block stays busy, so what is below it cannot merge upward
+        let _ = t.ring_node(980); // the top of the first block stays busy, so what is below it cannot merge upward
         assert_eq!(ring(t), vec![(rover, 20)]);
-        let x = t.get_node(5);
-        let _ = t.get_node(13);
+        let x = t.ring_node(5);
+        let _ = t.ring_node(13);
         assert_eq!(x, rover + 15);
         assert_eq!(ring(t), vec![(rover, 2)]);
-        t.free_node(x, 5);
+        t.ring_free(x, 5);
         assert_eq!(ring(t), vec![(rover, 2), (x, 5)]);
         // r=p and rlink(p)<>p: §147 takes the whole block, and it leaves the ring.
-        let c = t.get_node(5);
+        let c = t.ring_node(5);
         assert_eq!(c, x);
         assert_eq!(t.rover, rover);
         assert_eq!(ring(t), vec![(rover, 2)]);
         // A block of 5 does not give 4: r=p+1 fails r>p+1, since one word cannot be a free block.  So the search
         // goes round the ring, finds nothing, and grows.
-        t.free_node(c, 5);
+        t.ring_free(c, 5);
         let lo = t.lo_mem_max;
-        let e = t.get_node(4);
+        let e = t.ring_node(4);
         assert_eq!(t.lo_mem_max, lo + 1000);
         assert_eq!(e, lo + 1000 - 4);
         assert_eq!(ring(t), vec![(lo, 996), (rover, 2), (x, 5)]);
         // And it gives 3, from its top.
-        let f = t.get_node(3);
+        let f = t.ring_node(3);
         assert_eq!(f, lo + 996 - 3, "rover is the grown block now");
-        let g = t.get_node(990);
+        let g = t.ring_node(990);
         assert_eq!(g, lo + 3);
-        let h = t.get_node(3);
+        let h = t.ring_node(3);
         assert_eq!(h, lo, "what was left of the grown block, whole");
-        let i = t.get_node(3);
+        let i = t.ring_node(3);
         assert_eq!(i, x + 2, "the block of 5 does give 3, from its top");
         assert_eq!(ring(t), vec![(x, 2), (rover, 2)]);
         Tex::dealloc(t);
@@ -655,7 +720,7 @@ mod tests {
         let t = mem_machine();
         let rover = t.rover;
         // r=p but rlink(p)=p, so §147 does not apply: the ring must never be empty, and it grows.
-        let r = t.get_node(1000);
+        let r = t.ring_node(1000);
         assert_eq!(t.lo_mem_max, rover + 2000, "§144: 1000 more words");
         assert_eq!(r, rover + 1000);
         assert_eq!(t.var_used, 20 + 1000);
@@ -666,19 +731,20 @@ mod tests {
     fn asking_for_two_to_the_thirty_merges_and_returns_max_halfword() {
         let t = mem_machine();
         let rover = t.rover;
-        let (a, b) = (t.get_node(4), t.get_node(4));
-        t.free_node(b, 4);
-        t.free_node(a, 4);
-        assert_eq!(t.get_node(0o10000000000), MAX_HALFWORD);
+        let (a, b) = (t.ring_node(4), t.ring_node(4));
+        t.ring_free(b, 4);
+        t.ring_free(a, 4);
+        assert_eq!(t.ring_node(0o10000000000), MAX_HALFWORD);
         assert_eq!(ring(t), vec![(rover, 1000)]);
         assert_eq!(t.var_used, 20);
         Tex::dealloc(t);
     }
 
-    /// What the oracle's format file holds after the same assignments: see tests/oracle/gen_mem_tables.py.
-    /// Its `mem_bot` is 0, as ours is, so an address here is the same.
+    /// What the oracle's format file holds after the same assignments: see tests/oracle/gen_mem_tables.py.  The words in use are the oracle's.  Where they lie is not, since a
+    /// freed node of fewer than `SIZED` words is the next of its size here: the table's free blocks, its `lo_mem_max` and its `rover` are those of §143 and §148 alone, which
+    /// `get_node_is_the_literal_procedure` holds `ring_node` and `ring_free` to.
     #[test]
-    fn addresses_match_the_oracle() {
+    fn words_in_use_match_the_oracle() {
         let rows = table(include_bytes!("../testdata/mem_oracle.tsv"));
         assert!(rows.len() >= 30);
         for row in rows {
@@ -688,11 +754,9 @@ mod tests {
                 replay(t, &mut regs, op);
             }
             let tracked = t.var_used;
+            // §1489's `get_node` of more than there can be, which here puts the lists by size back in the ring first.
             t.sort_avail();
-            let free: Vec<String> = ring(t).iter().map(|&(a, s)| format!("{}:{}", a, s)).collect();
-            assert_eq!(free.join(" "), row[5], "free blocks of {}", row[0]);
-            assert_eq!(t.lo_mem_max, row[2].parse::<i32>().unwrap(), "lo_mem_max of {}", row[0]);
-            assert_eq!(t.rover, row[3].parse::<i32>().unwrap(), "rover of {}", row[0]);
+            assert!((1..SIZED).all(|s| t.v_mem.sized[s] == NULL), "the lists of {} are empty after sort_avail", row[0]);
             assert_eq!(recount_var_used(t), row[4].parse::<i32>().unwrap(), "var_used of {}", row[0]);
             assert_eq!(tracked, recount_var_used(t), "tracked var_used of {}", row[0]);
             Tex::dealloc(t);
@@ -837,13 +901,13 @@ mod tests {
     fn lo_memory_grows_up_to_mem_split_by_halves_at_the_end() {
         let t = mem_machine();
         let rover = t.rover;
-        let _ = t.get_node(990);
+        let _ = t.ring_node(990);
         assert_eq!(ring(t), vec![(rover, 10)]);
         // WEB's first branch still applies at 1998 words from the boundary.
         let lo = MEM_SPLIT - 1998;
         t.set_link(lo, NULL);
         t.lo_mem_max = lo;
-        let r = t.get_node(20);
+        let r = t.ring_node(20);
         assert_eq!(t.lo_mem_max, lo + 1000);
         assert_eq!(r, lo + 1000 - 20);
         // The block used for the growth starts at the old lo_mem_max.
@@ -884,12 +948,12 @@ mod tests {
     fn sort_avail_sorts_and_keeps_the_blocks() {
         let t = mem_machine();
         let rover = t.rover;
-        let v: Vec<i32> = (0..6).map(|_| t.get_node(4)).collect();
-        let _ = t.get_node(4); // holds the blocks apart from the big one
+        let v: Vec<i32> = (0..6).map(|_| t.ring_node(4)).collect();
+        let _ = t.ring_node(4); // holds the blocks apart from the big one
         // Free every second one, in an order that is not address order.
-        t.free_node(v[3], 4);
-        t.free_node(v[1], 4);
-        t.free_node(v[5], 4);
+        t.ring_free(v[3], 4);
+        t.ring_free(v[1], 4);
+        t.ring_free(v[5], 4);
         t.sort_avail();
         assert_eq!(t.rover, rover, "the lowest address");
         let mut want = vec![(rover, 972), (v[5], 4), (v[3], 4), (v[1], 4)];
@@ -1023,7 +1087,7 @@ mod tests {
             b.line = i as i32;
             let x = next() % 100;
             if x == 0 {
-                assert_eq!(a.get_node(0o10000000000), MAX_HALFWORD);
+                assert_eq!(a.ring_node(0o10000000000), MAX_HALFWORD);
                 assert_eq!(get_node_literal(b, 0o10000000000, &mut n), MAX_HALFWORD);
             } else if x == 1 {
                 a.sort_avail();
@@ -1040,15 +1104,15 @@ mod tests {
                     1000 + (next() % 1600) as i32
                 };
                 let grown = n[4];
-                let p = if i % 2 == 0 { a.get_node_leaf(s) } else { a.get_node(s) };
+                let p = if i % 2 == 0 { a.get_node_leaf(s) } else { a.ring_node(s) };
                 assert_eq!(p, get_node_literal(b, s, &mut n), "get_node({}) at step {}", s, i);
                 grew_twice += (n[4] - grown >= 2) as u32;
                 live.push((p, s));
                 live_words += s;
             } else {
                 let (p, s) = live.swap_remove((next() % live.len() as u64) as usize);
-                a.free_node(p, s);
-                b.free_node(p, s);
+                a.ring_free(p, s);
+                b.ring_free(p, s);
                 live_words -= s;
             }
             assert_eq!((a.rover, a.var_used, a.lo_mem_max), (b.rover, b.var_used, b.lo_mem_max), "after step {}", i);
@@ -1069,11 +1133,11 @@ mod tests {
         let a = t.get_avail();
         let b = t.get_avail();
         t.free_avail(a);
-        let n = t.get_node(4);
-        let m = t.get_node(9);
+        let n = t.ring_node(4);
+        let m = t.ring_node(9);
         t.set_ty(n, KERN_NODE);
         t.set_ty(m, HLIST_NODE);
-        t.free_node(n, 4);
+        t.ring_free(n, 4);
         t.check_mem(false);
         assert_eq!((t.was_lo_max, t.was_hi_min, t.was_mem_end), (t.lo_mem_max, t.hi_mem_min, t.mem_end));
         let _ = b;
@@ -1085,12 +1149,12 @@ mod tests {
         use crate::toks::testkit::*;
         let t = mem_machine();
         print_setup(t);
-        let n = t.get_node(4);
+        let n = t.ring_node(4);
         t.check_mem(false);
         assert_eq!(printed(t), "");
         // A node freed twice: it is in the ring twice, and §187 finds the second time.
-        t.free_node(n, 4);
-        t.free_node(n, 4);
+        t.ring_free(n, 4);
+        t.ring_free(n, 4);
         t.check_mem(false);
         let s = printed(t);
         assert!(s.contains("Double-AVAIL list clobbered at "), "{:?}", s);
@@ -1105,7 +1169,7 @@ mod tests {
 
         let t = mem_machine();
         print_setup(t);
-        let n = t.get_node(4);
+        let n = t.ring_node(4);
         t.set_link(n, EMPTY_FLAG); // looks free, and is not in the ring
         t.check_mem(false);
         assert_eq!(printed(t), format!("Bad flag at {}", n));
@@ -1113,9 +1177,9 @@ mod tests {
 
         let t = mem_machine();
         print_setup(t);
-        let n = t.get_node(4);
-        t.free_node(n, 4);
-        t.free_node(n + 2, 2); // inside the block just freed
+        let n = t.ring_node(4);
+        t.ring_free(n, 4);
+        t.ring_free(n + 2, 2); // inside the block just freed
         t.check_mem(false);
         assert_eq!(printed(t), format!("Doubly free location at {}", n + 2));
         Tex::dealloc(t);
@@ -1127,7 +1191,7 @@ mod tests {
         let t = mem_machine();
         print_setup(t);
         t.check_mem(false);
-        let n = t.get_node(2);
+        let n = t.ring_node(2);
         let c = t.get_avail();
         t.check_mem(true);
         assert_eq!(printed(t), format!("New busy locs: {} {} {}", n, n + 1, c));
@@ -1143,7 +1207,7 @@ mod tests {
         print_setup(t);
         // Zeroed: only what is set here refers to this number, in the live ranges.
         let target = 999999;
-        let (a, b) = (t.get_node(2), t.get_avail());
+        let (a, b) = (t.ring_node(2), t.get_avail());
         t.set_link(a, target);
         t.set_info(b, target);
         t.set_equiv(BOX_BASE + 7, target);
@@ -1170,6 +1234,46 @@ mod tests {
         let mut l = s.lines();
         assert!(l.next().unwrap().starts_with("65536 1.0 "), "{:?}", s);
         assert_eq!(l.next().unwrap(), format!("{}=3:4;65536 0:1:4:3", 4 + (3 << 16)));
+        Tex::dealloc(t);
+    }
+
+    #[test]
+    fn a_node_that_was_freed_is_the_next_of_its_size() {
+        let t = mem_machine();
+        let (a, b, c) = (t.get_node(4), t.get_node(4), t.get_node(9));
+        let before = ring(t);
+        t.free_node(a, 4);
+        t.free_node(b, 4);
+        assert_eq!(ring(t), before, "neither is in the ring");
+        assert_eq!(t.var_used, 20 + 9);
+        assert_eq!((t.get_node(4), t.get_node(4)), (b, a), "the last one freed first");
+        assert_eq!(t.link(a), NULL, "§143: this node is now nonempty");
+        t.free_node(c, 9);
+        assert_ne!(t.get_node(4), c, "a node of another size is not taken for it");
+        assert_eq!(t.get_node(9), c);
+        // A node of 16 words or more goes to the ring, as §148 has it.
+        let d = t.get_node(16);
+        t.free_node(d, 16);
+        assert!(ring(t).contains(&(d, 16)));
+        Tex::dealloc(t);
+    }
+
+    #[test]
+    fn the_lists_go_to_the_ring_before_memory_grows() {
+        let t = mem_machine();
+        let lo = t.lo_mem_max;
+        // All of the first block as nodes of 4 words, freed: none of it is in the ring, and a node of 500 words is wanted.
+        let mut held = Vec::new();
+        while t.node_size(t.rover) >= 8 {
+            held.push(t.get_node(4));
+        }
+        for p in held {
+            t.free_node(p, 4);
+        }
+        let big = t.get_node(500);
+        assert_eq!(t.lo_mem_max, lo, "what was freed is put together again, and memory has not grown");
+        assert!(big > LO_MEM_STAT_MAX && big + 500 <= lo);
+        assert_eq!(t.v_mem.sized[4], NULL);
         Tex::dealloc(t);
     }
 }

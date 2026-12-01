@@ -112,6 +112,13 @@ pub struct PageHost {
     moved: rejoin::Moved,
 }
 
+impl PageHost {
+    /// The run holds its state against a writer's, and writes no record: `pages_verify`.
+    pub(super) fn verifying(&self) -> bool {
+        self.verify.is_some()
+    }
+}
+
 #[derive(Default)]
 struct Verify {
     records: Vec<(i32, Vec<u64>)>,

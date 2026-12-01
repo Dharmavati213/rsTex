@@ -273,6 +273,12 @@ impl Tex {
                 self.check_pdfoutput(b"\\pdfdest", true);
                 q = self.tail();
                 self.new_whatsit(PDF_DEST_NODE, PDF_DEST_NODE_SIZE);
+                // §1565 sets the rectangle for `fitr` alone, and `do_dest` §1637 reads it under a matrix for every type: on pdfTeX what the words last held.  Here that would be the
+                // words of the last node of this size that was freed (`Tex::free_node`), so the rectangle is empty, and the destination is where the node is.  docs/PORTING.md, section 15.
+                let p = self.tail();
+                self.set_pdf_width(p, 0);
+                self.set_pdf_height(p, 0);
+                self.set_pdf_depth(p, 0);
                 if self.scan_keyword(b"struct") {
                     self.scan_int();
                     if self.cur_val <= 0 {
