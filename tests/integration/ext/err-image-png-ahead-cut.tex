@@ -1,0 +1,14 @@
+% mode: ini
+% setup: image
+% A PNG of 64 KiB of rows and more whose data ends inside row 40: the thread that makes it ahead of its turn comes to the error and
+% says nothing, the page before goes out, and write_image comes to it again where pdfTeX does, with libpng's message and the end.
+% Read once more and never written: nothing is said of that one.
+% At level 0: above it pdfTeX's write_zip, which runs as soon as the rows fill the buffer, sets cur_file_name to NULL, and its message has no file.
+\catcode`\{=1 \catcode`\}=2
+\pdfoutput=1 \pdfcompresslevel=0 \pdfobjcompresslevel=0 \pdfminorversion=5
+\pdfximage width 2cm {ahead_cut.png}
+\shipout\hbox{\pdfliteral{0 0 m 10 10 l S}}
+\pdfximage width 1cm {ahead_cut.png}
+\message{read}
+\shipout\hbox{\pdfrefximage\pdflastximage}
+\end

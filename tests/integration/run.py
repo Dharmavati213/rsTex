@@ -380,6 +380,12 @@ ROW_PNGS = {
     "rows_palette.png": lambda: png_rows(3, 101, 70, 5),
     "rows_cut.png": lambda: png_rows(4, 133, 70, 6, cut=40),
     "rows_bad_filter.png": lambda: png_rows(6, 37, 70, 7, bad_row=33),
+    # Of 64 KiB of rows and more, which rstex makes on another thread from `\pdfximage` on (crates/engine/src/spec.rs): ext/image-png-ahead and its -off.
+    "ahead_rgba.png": lambda: png_rows(6, 261, 140, 8),
+    "ahead_gray_alpha.png": lambda: png_rows(4, 517, 131, 9),
+    "ahead_palette.png": lambda: png_rows(3, 401, 170, 10),
+    "ahead_rgb.png": lambda: png_rows(2, 293, 150, 11, srgb=True),
+    "ahead_cut.png": lambda: png_rows(4, 517, 131, 6, cut=40),
 }
 # These read an image while dumping, or take another branch when it is there, so their dump alone is not an ordinary case.
 IMAGE_PAIRS = ("pair_image", "pair_jbig2", "pair_fonts", "pair_fonts_slant")
@@ -431,7 +437,7 @@ def discover():
             # With a slash on every system: this is the case's name, and what it is given on its command line.
             path = os.path.normpath(os.path.join(rel, f)).replace(os.sep, "/")
             with open(os.path.join(TREE, path), encoding="latin-1") as h:
-                first, second = h.readline(), h.readline()
+                first, second, third = h.readline(), h.readline(), h.readline()
             m = re.match(r"% mode: *(\S+)\s*$", first)
             if not m:
                 no_mode.append(path)
@@ -445,10 +451,11 @@ def discover():
             if name in NOT_ON:
                 continue
             step = mode_step(mode, path)
-            e = re.match(r"% env: *(.*\S)\s*$", second)
+            setup = re.match(r"% setup: (image|device)\s*$", second)
+            # The environment, on the second line or after a setup.
+            e = re.match(r"% env: *(.*\S)\s*$", third if setup else second)
             if e:
                 step.env = dict(x.split("=", 1) for x in e.group(1).split())
-            setup = re.match(r"% setup: (image|device)\s*$", second)
             # No /dev/zero there.
             if WINDOWS and setup and setup.group(1) == "device":
                 continue

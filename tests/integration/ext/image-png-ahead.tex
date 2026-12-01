@@ -1,0 +1,23 @@
+% mode: ini
+% setup: image
+% PNGs of 64 KiB of rows and more (run.py's ROW_PNGS), which rstex decodes on another thread from \pdfximage on, and whose streams that thread
+% deflates at a compress level above 0: written once, read and never written, read twice and written out of order and twice on a page,
+% read again when the first is written, written at once by \immediate, and at level 0.  image-png-ahead-off is this with no thread.
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\pdfoutput=1 \pdfcompresslevel=6 \pdfobjcompresslevel=0 \pdfminorversion=5 \pdfimagehicolor=1
+\def\I#1{\pdfximage width 20pt {#1}\shipout\hbox{\pdfrefximage\pdflastximage}}
+\I{ahead_rgba.png}
+\I{ahead_gray_alpha.png}
+\pdfximage width 20pt {ahead_palette.png}
+\I{ahead_rgb.png}
+\pdfximage width 20pt {ahead_palette.png}\count1=\pdflastximage
+\pdfximage width 30pt {ahead_rgba.png}\count2=\pdflastximage
+\pdfximage width 40pt {ahead_gray_alpha.png}\count3=\pdflastximage
+\shipout\hbox{\pdfrefximage\count2 \pdfrefximage\count1 \pdfrefximage\count2}
+\immediate\pdfximage width 20pt {ahead_rgb.png}
+\shipout\hbox{\pdfrefximage\pdflastximage \pdfrefximage\count3}
+\pdfcompresslevel=0
+\I{ahead_gray_alpha.png}
+\pdfcompresslevel=9 \pdfimageapplygamma=1 \pdfgamma=1500
+\I{ahead_rgba.png}
+\end

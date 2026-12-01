@@ -87,7 +87,7 @@ crate::pod_struct! {
 
 /// An open PNG or JPEG: the C keeps the file open from `read_image` to `delete_image`.
 enum HostImage {
-    Png { info: png::PngInfo, data: Vec<u8> },
+    Png { info: png::PngInfo, data: std::sync::Arc<Vec<u8>> },
     Jpg { info: jpg::JpgInfo, data: Vec<u8> },
 }
 
@@ -108,6 +108,15 @@ pub struct HVars {
     table: Vec<i32>,
     /// `fd`, by the slot of its object number: `Op::EpdfFont` and `Op::EpdfFontName`.
     epdf_fds: Vec<(u32, i32)>,
+    /// For each PNG, the job `crate::spec` has for it, until `write_image` takes it.
+    spec: Vec<Option<crate::spec::Ticket>>,
+    spec_pool: Option<crate::spec::Pool>,
+    /// `RSTEX_PNG_THREADS`, once asked: how many threads at most, 0 for none, and without it one for each processor but one, up to `spec::MAX_THREADS`.
+    spec_threads: Option<usize>,
+    /// For each PNG whose output cache key `ext_spec_png` worked out: the parameters it was for, and the key.
+    spec_oc_key: Vec<Option<([i32; 7], u128)>>,
+    /// The streams of the image being replayed that a job has deflated, in order.
+    pre: std::collections::VecDeque<Option<std::sync::Arc<crate::spec::StreamCell>>>,
 }
 
 impl Tex {
@@ -2637,7 +2646,102 @@ impl Tex {
         e.page_box = page_box;
         self.ext_load_image(img, &mut e, &name, data, dest.as_deref(), pdfmajorversion, pdfminorversion, inclusion_errorlevel);
         self.ext_set_img(img, e);
+        if e.image_type == IMAGE_TYPE_PNG {
+            self.ext_spec_png(img);
+        }
         img
+    }
+
+    /// `write_png`'s parameters, as `write_image` gives them.
+    fn ext_png_params(&self, colorspace_ref: i32) -> png::PngParams {
+        png::PngParams {
+            pdf_major: self.fixed_pdf_major_version,
+            pdf_minor: self.fixed_pdf_minor_version,
+            image_hicolor: self.fixed_image_hicolor as i32,
+            image_apply_gamma: self.fixed_image_apply_gamma,
+            gamma: self.fixed_gamma,
+            image_gamma: self.fixed_image_gamma,
+            colorspace_ref,
+            kernels: crate::platform::png_kernels(),
+        }
+    }
+
+    fn png_params_key(p: &png::PngParams) -> [i32; 7] {
+        [p.pdf_major, p.pdf_minor, p.image_hicolor, p.image_apply_gamma, p.gamma, p.image_gamma, p.colorspace_ref]
+    }
+
+    /// The level `write_zip` deflates an image's streams at now, or 0.
+    fn ext_spec_level(&self) -> i32 {
+        if self.host.hv.outcache.on() || self.pdfout_small_files_on() {
+            return 0;
+        }
+        rstex_pdfio::flate::level_for(self.pdf_compress_level(), rstex_pdfio::flate::Stream::Content).unwrap_or(0)
+    }
+
+    /// `crate::spec`: `write_png` for this image begins now on another thread.
+    fn ext_spec_png(&mut self, img: i32) {
+        let x = &mut self.host.hv.ext;
+        let threads = *x.spec_threads.get_or_insert_with(|| {
+            let asked: Option<usize> = crate::platform::env_var(b"RSTEX_PNG_THREADS").and_then(|v| String::from_utf8_lossy(&v).parse().ok());
+            asked.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()).saturating_sub(1)).min(crate::spec::MAX_THREADS)
+        });
+        if threads == 0 || self.ini_version || self.fixed_pdf_draftmode != 0 || self.session_on() {
+            return;
+        }
+        let Some(Some(HostImage::Png { info, data })) = self.host.hv.ext.files.get(img as usize) else { return };
+        // What the decoded rows may come to: four channels at most, of one or two bytes.
+        let bytes = (info.width as usize).saturating_mul(info.height as usize).saturating_mul(if info.bit_depth == 16 { 8 } else { 4 });
+        if bytes > crate::spec::MAX_ONE {
+            return;
+        }
+        let (info, data) = (info.clone(), std::sync::Arc::clone(data));
+        let colorspace_ref = self.ext_img(img).colorspace_ref;
+        let params = self.ext_png_params(colorspace_ref);
+        let key = Self::png_params_key(&params);
+        // An image the last PDF has is taken from there, and needs no job.
+        if self.pdf_compress_level() > 0 {
+            if let Some(k) = self.host.hv.outcache.image_key(&data, &key) {
+                let x = &mut self.host.hv.ext;
+                if x.spec_oc_key.len() <= img as usize {
+                    x.spec_oc_key.resize(img as usize + 1, None);
+                }
+                x.spec_oc_key[img as usize] = Some((key, k));
+                if self.host.hv.outcache.image_known(k) {
+                    return;
+                }
+            }
+        }
+        let level = self.ext_spec_level();
+        let x = &mut self.host.hv.ext;
+        let pool = x.spec_pool.get_or_insert_with(|| crate::spec::Pool::new(threads));
+        if !pool.has_room(bytes) {
+            return;
+        }
+        let t = pool.submit(info, data, params, key, level, PDF_OP_BUF_SIZE as usize, bytes);
+        if x.spec.len() <= img as usize {
+            x.spec.resize_with(img as usize + 1, || None);
+        }
+        // A ticket that is dropped takes its job with it.
+        x.spec[img as usize] = Some(t);
+    }
+
+    /// The job for this image, if any, is not wanted.
+    fn ext_spec_drop(&mut self, img: i32) {
+        let x = &mut self.host.hv.ext;
+        if let Some(t) = x.spec.get_mut(img as usize) {
+            *t = None;
+        }
+    }
+
+    /// What the job for this image made, if there is one and it was given these bytes and parameters at this level.
+    fn ext_spec_take(&mut self, img: i32, data: &std::sync::Arc<Vec<u8>>, params: &png::PngParams) -> Option<crate::spec::Made> {
+        let level = self.ext_spec_level();
+        let x = &mut self.host.hv.ext;
+        let t = x.spec.get_mut(img as usize)?.take()?;
+        if !std::sync::Arc::ptr_eq(&t.data, data) || t.key != Self::png_params_key(params) || t.level != level {
+            return None;
+        }
+        t.take()
     }
 
     /// What `readimage` and `undumpimagemeta` have in common: the type checks and the `switch`.  `e.selected_page` is
@@ -2722,7 +2826,7 @@ impl Tex {
                     }
                     e.group_ref = self.pdf_page_group_val;
                 }
-                self.ext_set_host_file(img, HostImage::Png { info, data });
+                self.ext_set_host_file(img, HostImage::Png { info, data: std::sync::Arc::new(data) });
             }
             ImageType::Jpg => {
                 e.image_type = IMAGE_TYPE_JPG;
@@ -2824,21 +2928,22 @@ impl Tex {
                 let Some(HostImage::Png { info, data }) = self.host.hv.ext.files[img as usize].take() else {
                     self.confusion(b"ext image")
                 };
-                let params = png::PngParams {
-                    pdf_major: self.fixed_pdf_major_version,
-                    pdf_minor: self.fixed_pdf_minor_version,
-                    image_hicolor: self.fixed_image_hicolor as i32,
-                    image_apply_gamma: self.fixed_image_apply_gamma,
-                    gamma: self.fixed_gamma,
-                    image_gamma: self.fixed_image_gamma,
-                    colorspace_ref: e.colorspace_ref,
-                    kernels: crate::platform::png_kernels(),
-                };
+                let params = self.ext_png_params(e.colorspace_ref);
                 let mut slots = self.host.hv.ext.slots;
                 // `info` comes from `data`, and everything else the writer reads is in `params`.
-                let oc_key = if self.pdf_compress_level() <= 0 { None } else { self.host.hv.outcache.image_key(&data, &[params.pdf_major, params.pdf_minor, params.image_hicolor, params.image_apply_gamma, params.gamma, params.image_gamma, params.colorspace_ref]) };
+                let pkey = Self::png_params_key(&params);
+                // The key `ext_spec_png` worked out from these bytes, if it was for these parameters.
+                let known = self.host.hv.ext.spec_oc_key.get_mut(img as usize).and_then(|k| k.take()).filter(|k| k.0 == pkey);
+                let oc_key = if self.pdf_compress_level() <= 0 {
+                    None
+                } else if let (Some(k), true) = (known, self.host.hv.outcache.on()) {
+                    Some(k.1)
+                } else {
+                    self.host.hv.outcache.image_key(&data, &pkey)
+                };
                 let found = oc_key.and_then(|k| self.host.hv.outcache.image_lookup(k));
                 let out = if let Some(hit) = found {
+                    self.ext_spec_drop(img);
                     let base = slots.advance(hit.slots);
                     self.host.hv.ext.slots = slots;
                     let first = self.host.hv.outcache.new_len();
@@ -2848,10 +2953,20 @@ impl Tex {
                     self.host.hv.outcache.image_keep(oc_key.expect("found by it"), hit.ser, first, hit.slots, hit.needs_page_group);
                     png::PngOutput { ops: Vec::new(), needs_page_group: hit.needs_page_group }
                 } else {
+                    let spec = self.ext_spec_take(img, &data, &params);
                     let base = slots.len() as u32;
-                    let r = {
-                        let _p = crate::prof_scope!("write_png");
-                        png::write_png(&info, &data, &params, &mut slots)
+                    let r = match spec {
+                        Some(made) => {
+                            slots.advance(made.slots);
+                            self.host.hv.ext.pre = made.streams.into();
+                            let mut o = made.out;
+                            crate::outcache::rebase_ops(&mut o.ops, base);
+                            Ok(o)
+                        }
+                        None => {
+                            let _p = crate::prof_scope!("write_png");
+                            png::write_png(&info, &data, &params, &mut slots)
+                        }
                     };
                     self.host.hv.ext.slots = slots;
                     let out = match r {
@@ -2864,6 +2979,9 @@ impl Tex {
                         self.host.hv.outcache.image_begin(k);
                     }
                     self.ext_replay(out.ops, &data, &name);
+                    if !self.host.hv.ext.pre.is_empty() {
+                        self.confusion(b"spec streams");
+                    }
                     if let (Some(k), Some(ser)) = (oc_key, ser) {
                         self.host.hv.outcache.image_keep(k, ser, first, slots.len() as u32 - base, out.needs_page_group);
                     }
@@ -3053,7 +3171,10 @@ impl Tex {
                 Op::EndObj => self.pdf_end_obj(),
                 Op::BeginStream => {
                     self.host.hv.outcache.kind = b'I';
-                    self.pdf_begin_stream()
+                    self.pdf_begin_stream();
+                    if let Some(Some(pre)) = self.host.hv.ext.pre.pop_front() {
+                        self.pdfout_take_precompressed(pre);
+                    }
                 }
                 Op::EndStream => self.pdf_end_stream(),
                 Op::Flush => self.pdf_flush(),
