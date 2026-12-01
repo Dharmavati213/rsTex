@@ -21,7 +21,7 @@ Paeth rows run across the groups of rows that `png.rs` reads at once, two of the
 Or `% setup: device`, for a case that reads a device such as `/dev/zero`, which never ends: both engines run with 4 GiB of address space, `DEVICE_LIMIT`, so an engine that reads it
 as a whole file stops there and does not take all of the machine's memory, and the case is not run on Windows, which has no such device.
 
-The second line may set the environment of the run, `% env: NAME=VALUE ...`, with `@WORK@` for the scratch tree and `@PATH@` for the caller's `PATH`.  The cases
+The second line, or the third after a `% setup:`, may set the environment of the run, `% env: NAME=VALUE ...`, with `@WORK@` for the scratch tree and `@PATH@` for the caller's `PATH`.  The cases
 `pdffont/pk_mktexpk*` do, and they take a second or two each, since METAFONT runs on both sides.  The bitmaps stay in the scratch tree, not in the user's `TEXMFVAR`.
 
 Compared: the log with banner lines masked, and the PDF's decoded objects.  `\batchmode`, a `\tracingall` or a deliberate

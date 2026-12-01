@@ -148,6 +148,8 @@ pub struct HVars {
     pending: Vec<PendingStream>,
     /// The entry in `outcache`'s next index of the stream that just went to a worker.
     worker_entry: Option<usize>,
+    /// A stream's bytes already deflated at its level by `crate::spec`, with the length of what they were made from: `write_zip` takes them in place of its input, which is empty.
+    precompressed: Option<std::sync::Arc<crate::spec::StreamCell>>,
     /// `pdf_set_font`'s ` <size> Tf` by `font_size`, direct-mapped.  What an entry holds depends on its `font_size` alone,
     /// so it needs to be in no image: a run restored from one finds the entries it has or prints them again.
     tf_memo: [TfMemo; TF_MEMO_SIZE],
@@ -1540,6 +1542,16 @@ impl Tex {
         self.host.hv.pdfout.pool.as_mut().map_or(Vec::new(), |pool| pool.finish_gzip())
     }
 
+    /// `pdfout_small_files` was asked for.
+    pub(crate) fn pdfout_small_files_on(&self) -> bool {
+        self.host.hv.pdfout.small_files
+    }
+
+    /// The stream `pdf_begin_stream` has just begun is these bytes, deflated at the level `write_zip` will use.
+    pub(crate) fn pdfout_take_precompressed(&mut self, pre: std::sync::Arc<crate::spec::StreamCell>) {
+        self.host.hv.pdfout.precompressed = Some(pre);
+    }
+
     /// `commute` writes many small files.  A thread gains nothing there, and most of a diagram's time would go to deflating fonts.
     pub(crate) fn pdfout_small_files(&mut self) {
         self.host.hv.pdfout.small_files = true;
@@ -1648,6 +1660,37 @@ impl Tex {
             let stream = if z.fontfile_stream { Stream::FontFile } else { Stream::Content };
             // Any level above 0 gives DESIGN section 9's level, and we are here because pdf_begin_stream saw one.
             let level = level_for(1, stream).expect("compressing");
+            if z.precompressed.is_some() {
+                if !z.zip_in.is_empty() || z.small_files || z.fontfile_stream {
+                    self.confusion(b"precompressed stream");
+                }
+            }
+            let z = &mut self.host.hv.pdfout;
+            if let Some(cell) = z.precompressed.take() {
+                // A body the job has not begun is this stream's input, as it would have been.  Else the workers start
+                // where they would have for it, and if they are up the job fills a slot of theirs.
+                if let Some(body) = cell.take_body() {
+                    z.zip_in = body;
+                } else {
+                    if z.workers_ready_after(cell.input_len as u64) {
+                        let pool = z.pool.as_mut().expect("workers_ready");
+                        cell.promised(pool.promise());
+                        z.with_workers = true;
+                        z.worker_entry = self.host.hv.outcache.to_worker();
+                        self.host.hv.outcache.kind = 0;
+                        return;
+                    }
+                    let bytes = cell.bytes();
+                    let before = z.held.len();
+                    z.held.extend_from_slice(&bytes);
+                    self.host.hv.outcache.kind = 0;
+                    let n = z.held.len() - before;
+                    self.pdf_gone += n as i64;
+                    self.pdf_last_byte = z.held[z.held.len() - 1] as i32;
+                    self.pdf_stream_length = n as i64;
+                    return;
+                }
+            }
             if z.small_files {
                 let before = z.held.len();
                 if z.fontfile_stream {

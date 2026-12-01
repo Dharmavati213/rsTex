@@ -456,6 +456,17 @@ impl Tex {
         if self.v_pack.word_wrapped { x as i32 as i64 } else { x }
     }
 
+    /// §834 and §840 leave `hpack(cal_expand_ratio)` with the box's `glue_order`, `glue_sign` and `glue_set` never set, and a line whose `font_expand_ratio` then rounds to 0 stays that
+    /// box: pdfTeX shows and ships it with what the words last held.  That is a matter of where `get_node` put the box, which is not pdfTeX's place here (`Tex::free_node`), and a node
+    /// taken from the list of its size would have the glue of the last box freed.  So the fields say what the code that leaves them means, glue at its natural width: what pdfTeX has
+    /// too whenever the old words read as `normal`.  docs/PORTING.md, section 15.
+    #[inline]
+    fn glue_left_unset(&mut self, r: i32) {
+        self.set_glue_order(r, NORMAL);
+        self.set_glue_sign(r, NORMAL);
+        self.set_glue_set(r, 0.0);
+    }
+
     /// `x`, `w` and the font totals are `i64`, for Arch's 64-bit `scaled`, and go into the box's words as they wrap.  `h` and `d` only ever end in
     /// a word, so they are the official pdfTeX's, comparisons and all: PORTING section 11.
     #[inline]
@@ -762,6 +773,7 @@ impl Tex {
                 }
                 if m == CAL_EXPAND_RATIO && o == NORMAL && font_stretch > 0 {
                     self.font_expand_ratio = self.divide_scaled(wrap32(x), wrap32(font_stretch), 3);
+                    self.glue_left_unset(r);
                     break 'determine false;
                 }
                 self.set_glue_order(r, o);
@@ -802,6 +814,7 @@ impl Tex {
                 }
                 if m == CAL_EXPAND_RATIO && o == NORMAL && font_shrink > 0 {
                     self.font_expand_ratio = self.divide_scaled(wrap32(x), wrap32(font_shrink), 3);
+                    self.glue_left_unset(r);
                     break 'determine false;
                 }
                 self.set_glue_order(r, o);

@@ -2719,8 +2719,8 @@ mod tests {
         // Each stretch of 2pt at ratio 1/2 adds a point.
         assert_eq!((t.ty(g1), t.width(g1)), (KERN_NODE, 2 * UNITY));
         assert_eq!(t.ty(g2), GLUE_NODE);
+        // A specification of its own, which may lie where the one it took the place of did.
         let n = t.glue_ptr(g2);
-        assert_ne!(n, s2);
         assert_eq!((t.width(n), t.stretch_order(n), t.shrink_order(n)), (2 * UNITY, FILLL + 1, FILLL + 1));
         assert_eq!(t.cur_h, 5 * UNITY);
         Tex::dealloc(t);

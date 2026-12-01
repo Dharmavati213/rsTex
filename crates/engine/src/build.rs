@@ -503,6 +503,28 @@ impl Tex {
         true
     }
 
+    /// `\setbox N=\copy N`, where §1255's definition would free what register N held: `\global`, or made at this level.  The copy would be all that is left of the box, with every word
+    /// that says anything the same, so the box stays where it is and nothing is copied or freed.  expl3's `\box_set_ht:Nn` and its like are that, and LaTeX's `\shipout` does it to
+    /// each page twice.  True if it was so, with §1255 done.  Not §1257: the nodes of the box are then at other places than pdfTeX's, as with `Tex::free_node`.
+    fn box_copied_onto_itself(&mut self, box_context: i32) -> bool {
+        if !(BOX_FLAG..SHIP_OUT_FLAG).contains(&box_context) || self.cur_val >= 256 || self.tracing_assigns() > 0 {
+            return false;
+        }
+        let global = box_context >= GLOBAL_BOX_FLAG;
+        let p = BOX_BASE + self.cur_val;
+        if box_context - (if global { GLOBAL_BOX_FLAG } else { BOX_FLAG }) != self.cur_val {
+            return false;
+        }
+        if global {
+            // §279
+            self.set_eq_level(p, LEVEL_ONE);
+        } else if self.eq_level(p) != self.cur_level {
+            return false;
+        }
+        self.cur_box = self.box_reg(self.cur_val);
+        true
+    }
+
     /// §1257
     pub fn begin_box(&mut self, box_context: i32) {
         match self.cur_chr {
@@ -514,6 +536,9 @@ impl Tex {
             COPY_CODE => {
                 self.scan_register_num();
                 let q = self.fetch_box();
+                if q != NULL && self.box_copied_onto_itself(box_context) {
+                    return;
+                }
                 self.cur_box = self.copy_node_list(q);
             }
             LAST_BOX_CODE => {

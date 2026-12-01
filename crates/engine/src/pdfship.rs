@@ -35,6 +35,8 @@ crate::pod_struct! {
         pub form_init: i32,
         pub literal_mode: i32,
         pub page_start: bool,
+        /// What would be padding, as a field: `pod_struct!` says why.
+        pub filler: [u8; 3],
     }
 }
 
@@ -2194,6 +2196,7 @@ impl Tex {
             form_init: 1,
             literal_mode: DIRECT_ALWAYS,
             page_start: true,
+            filler: [0; 3],
         };
         self.arena_push(&mut stacks, entry);
         self.v_pdfship.colstacks = stacks;
@@ -2284,6 +2287,7 @@ impl Tex {
             form_init: k,
             literal_mode,
             page_start,
+            filler: [0; 3],
         };
         let mut stacks = self.v_pdfship.colstacks;
         let colstack_num = stacks.len;
