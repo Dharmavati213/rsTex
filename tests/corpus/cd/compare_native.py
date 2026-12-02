@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-r"""The native diagram path of DESIGN section 10, judged per diagram against real PGF on tests/corpus/manifests/cd*.json.
+r"""Compares the native diagram fast path per diagram against real PGF on tests/corpus/manifests/cd*.json.
 
     python3 -I tests/corpus/cd/compare_native.py eligibility --commute target/release/commute
     python3 -I tests/corpus/cd/compare_native.py geometry --engine E [--engine-arg ARG]... [--dpi 400] [--filter REGEX] [-j N]
@@ -10,7 +10,7 @@ r"""The native diagram path of DESIGN section 10, judged per diagram against rea
     python3 -I tests/corpus/cd/compare_native.py floor-check --engine E [-j N]      # prove `--floor` fails when every diagram declines
 
 `eligibility` asks the `commute` CLI which diagrams it handles and why it declines the others.  It says nothing about correctness, and it is the denominator of the
-claim that the fast path is worth having: "Worth ~480 ms on the thesis" holds only for diagrams it does not decline.
+measure of how many real diagrams take the fast path rather than falling back to real PGF.
 
 `geometry` is the gate.  The oracle has already drawn every diagram with real PGF on its own page (tests/corpus/cd/extract.py).  The candidate draws them with the native path. Per page:
 
@@ -43,7 +43,7 @@ A candidate that falls back to real PGF for a diagram is identical there, which 
 `[[commute fallback]]` in the log, which the engine prints under --commute-report, and states the share: a pass count over diagrams that all fell back would be vacuous.
 
 So `geometry` and `documents` with `--floor FILE` also fail when fewer diagrams take the path than the file says: per source, and for the documents of `documents`, what `native_floor.json` has measured.  That a run with every
-diagram declined passes every comparison is how a wrong guard stayed unseen: DESIGN section 16.  A source that is not here, as the private ones on a machine without them, is said and passed over.  A change that declines more on purpose
+diagram declined passes every comparison, so the floor catches regressions that silently drop coverage.  A source that is not here, as the private ones on a machine without them, is said and passed over.  A change that declines more on purpose
 changes the file.  With --filter nothing is judged, unless `--floor-only` names what the filter leaves whole.
 """
 import argparse

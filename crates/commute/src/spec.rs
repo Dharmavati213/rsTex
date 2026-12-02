@@ -8,7 +8,7 @@ use crate::pgfmath::{Sp, Xy};
 use crate::scan::Span;
 use crate::tips::GtTip;
 
-/// A diagram outside the recognised subset.  The caller runs real PGF for it (DESIGN section 10).
+/// A diagram outside the recognised subset.  The caller runs real PGF for it.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Unsupported {
     /// Why, in a few words.

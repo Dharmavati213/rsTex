@@ -1,4 +1,4 @@
-//! The PDF as a list of chunks, with deferred fields and no seek-back (DESIGN.md section 6).
+//! Chunked PDF output buffer with deferred offsets and no seek-back.
 //!
 //! Bytes are appended.  A field whose value is not yet known, such as `/Length`, is reserved and filled
 //! later, in memory.  Nothing here touches a file: the owner of the output writes the chunks out when

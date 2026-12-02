@@ -1,4 +1,4 @@
-//! Native tikz-cd: diagram geometry from `docs/TIKZCD-SPEC.md`.  No engine dependency (DESIGN section 10).
+//! Native tikz-cd: diagram geometry from `docs/TIKZCD-SPEC.md`.  No engine dependency.
 //!
 //! A [`Diagram`] is a reusable workspace.  Its life for one diagram:
 //!

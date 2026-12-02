@@ -1,7 +1,7 @@
 #!/bin/sh
 # Rebuild refs/merged/pdftex-merged.web from refs/pinned/.
 #
-# Provenance of refs/pinned/ (verified by git blob hash, see docs/PORTING.md section 1):
+# Provenance of refs/pinned/ (verified by git blob hash in tools/pinned-refs.txt):
 #   TeX-Live/texlive-source tag texlive-2026.0, commit f26cc5ed05a1f784d1e694fe5b9cfc3ce992c03d,
 #   plus texk/web2c/tex.ch as patched by upstream commit b50e042b46015e58b787df57e400f8ee288f3b62,
 #   which is exactly what Arch's texlive-bin 2026.0-4 builds (the oracle).

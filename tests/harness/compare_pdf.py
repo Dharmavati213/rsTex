@@ -14,7 +14,7 @@ Container level: PDF header, xref kind, object count, object streams, which stre
 and `qpdf --check`, since qpdf and pdftoppm both repair a damaged file without saying so.
 
 What never counts: object numbers, /ID, subset tags, the engine's own banner, deflate bytes and how hard they were compressed
-(DESIGN section 9 chooses its own levels, so only compressed or not is compared).  Dates count under --pinned-clock, which
+(rstex chooses its own deflate levels, so only compressed vs. uncompressed is compared).  Dates count under --pinned-clock, which
 says both files were written under the same SOURCE_DATE_EPOCH.
 
 --differences writes all that differs as JSON, where the rest of the output stops at the first: {"L4": [[where, A's lines, B's]], "L5": [...]}, a page's operators from its first difference to its last,

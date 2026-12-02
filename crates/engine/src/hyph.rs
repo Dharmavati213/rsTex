@@ -238,7 +238,7 @@ impl Tex {
             }
         }
         self.set_link(s, q);
-        // The characters of a ligature, on mem: docs/PORTING.md section 16.
+        // The characters of a ligature, stored in mem.
         self.mem_flush_list(self.init_list);
     }
 

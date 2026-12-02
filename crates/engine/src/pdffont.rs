@@ -4,8 +4,8 @@
 //!
 //! # Where the C's statics went
 //!
-//! Everything that lives while the document is read is in the image, so it survives a snapshot
-//! (docs/PORTING.md, "the rule"): `Vars` holds `PodVec`s in the arena.
+//! Everything that lives while the document is read is in the POD image so it survives checkpoints:
+//! `Vars` holds `PodVec`s in the arena.
 //!
 //! | C | Here |
 //! |---|---|
@@ -2917,7 +2917,7 @@ impl Tex {
         // §1219 passes `tail` with no test of `tail<>head`.  A space that begins a list, as in `\hbox{\ x}` or `\noindent{} a`: p is `head`, a `get_avail` cell, and is_char_node is true of a one-word
         // cell, so WEB reads a font and a character from what the cell held before.  In the oracle's mem that is nearly always a token, whose word names no font with codes: 5 times out of 5 in
         // arxiv/cs.NI/1908.01405v1, read off with gdb.  Tokens do not live in mem here, so such a cell can only hold an old char node, whose codes would move the glue.  So it is not read.  What this
-        // leaves out is a cell that last held a character on the oracle too, with nothing scanned since it was freed: docs/PORTING.md section 15, "The head of a list read as a character".
+        // leaves out is a cell that last held a character on the oracle too, with nothing scanned since it was freed.
         if p == self.head() {
             return;
         }

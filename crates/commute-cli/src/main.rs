@@ -1,4 +1,4 @@
-//! The `commute` command (DESIGN.md section 10): tightly cropped PDF and SVG of tikz-cd diagrams.
+//! The `commute` command: tightly cropped PDF and SVG of tikz-cd diagrams.
 //!
 //!     commute [options] FILE
 //!

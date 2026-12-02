@@ -23,18 +23,17 @@ and for some a box of kerns before it, in the variable-size memory.  That is for
 every rise and a level that a shortcut leaves out would have held a cell of the oracle's: scan.rs's scan_may_leave_out_levels and capture.rs's capture_param_one.
 What it draws comes from a stream of its own, `random.Random("memory:GEN:SEED")`, as --small's does from "small:GEN:SEED", so the document is the generator's
 with the filler put in.  A format keeps the main_memory it was made with, and a run that loads one takes no other, so under --format each such document runs
-on a pair of formats made with its own.  Most of what differs under it is of what PORTING section 15 lists, a \\def's head that is the last cell above all, so
+on a pair of formats made with its own.  Most remaining differences are edge cases where a \\def's head is the last cell above all, so
 it is read against a run of the build before a change on the same seeds: on seeds 1 to 2000 of every generator, 7ea0f46 differs on 2012 documents of 34000,
 each at a main-memory stop, and the round that brought those guards in on 1999 of them, with the same engine.log, and on no other.
 
 A document that stops at the same capacity on both sides, by name and number, is compared to the end and counted under overflow if it agrees; one that stops at a capacity on one
-side only, or at another one on each, differs.  Main memory and the hash are such capacities: PORTING section 15 has them fill where the oracle's do, at the same token, but for
-what it lists under "Where main memory fills", which a reader of such a difference holds it against.  Only `pool size` and `number of strings` differ from the oracle's by design,
-as there is no pool file (the same section, "Numbers in overflow messages"), and a document that reaches one of these on either side, and not the same on both, is passed over and counted.
+side only, or at another one on each, differs.  Main memory and the hash fill at the same token as pdfTeX (via webmem.rs).  Only `pool size` and `number of strings` differ by design
+because there is no string pool file, and a document that reaches one of these on either side, and not the same on both, is passed over and counted.
 One that takes both programs past --timeout, or past the limit on a file's size, is passed over too; on one only, it differs, but for an oracle whose PDF went past the limit
 where the engine wrote none and ended by itself: rstex writes its PDF at the end (docs/BUILD.md, "where in the run a PDF's failure comes"), so it comes first to an end that
 the oracle would have come to later, a capacity or an error, and that is counted under timeout as well.
-So is one whose first difference has on the oracle's side a value past 32 bits, as a number, a page counter or a dimension from 16384pt up: the oracle is Arch's pdfTeX, which holds those, and a word of the port wraps, as on the official pdfTeX (PORTING sections 11 and 15).
+So is one whose first difference has on the oracle's side a value past 32 bits, as a number, a page counter or a dimension from 16384pt up: the oracle is Arch's pdfTeX, which holds those, and a word of rstex wraps, as on official 32-bit pdfTeX.
 And so is one where such a word decides something on the oracle within a few lines of the first difference, which then need not show it: a Huge page whose deleted box is that large, or an
 Overfull box by that much, which the engine does not have.  -2^31 itself is a value of all three, and a difference at it counts.  And one whose first difference is a line number that
 the oracle has from memory never set, at an overflow of the input stack by a new file level (same section).  Each of these is counted apart.
@@ -73,8 +72,7 @@ spec.loader.exec_module(integration)
 OUTPUT_LIMIT = 24 << 20
 # Section 94's message, as capacity_of joins it again where TeX wrapped it.
 CAPACITY = re.compile(r'^! TeX capacity exceeded, sorry \[([^=\]]*)(?:=([^\]]*))?\]')
-# What differs from the oracle by design, as there is no pool file: PORTING section 15, "Numbers in overflow messages".  Main memory and the hash are not
-# among them: that section has them fill where the oracle's do, at the same token, but for what it lists under "Where main memory fills".
+# Capacities that differ by design because there is no pool file (main memory and hash match pdfTeX via webmem.rs).
 OTHER_CAPACITY = {'pool size', 'number of strings'}
 
 
@@ -91,7 +89,7 @@ WINDOW = 20
 
 
 def past_32_bits(number):
-    """The oracle holds a value past 32 bits, as a number or in scaled points, and a word of the port wraps it: PORTING section 15, "Values at or above 2^31".  A dimension from
+    """The oracle holds values past 32 bits, whereas rstex wraps stored words to 32 bits.  A dimension from
     half of 2^31sp is taken as one, since what shows may be a sum with that in it, or an excess over \\hsize."""
     if '.' in number:
         return abs(float(number)) >= 16384.0
@@ -713,7 +711,7 @@ def c_skip_call(r, d):
 def gen_cond(r):
     d = Doc(r)
     d.add('\\def\\m#1{[#1]}\\def\\d#1.{(#1)}\\def\\e{\\iftrue}\\def\\f{\\fi}\\def\\g{\\else}\\count1=%d \\setbox0\\hbox{}\\def\\O{oo}\n' % r.randint(0, 3))
-    # The token that §405 backs up with no control sequence, in a macro: PORTING section 15, "The token from no control sequence".
+    # The token that §405 backs up with no control sequence in a macro.
     d.add('\\edef\\BAD{\\ifnum -1<\\pdfprimitive\\fi 2 \\fi}\n' if r.chance(0.1) else '\\def\\BAD{}\n')
     if r.chance(0.25):
         d.add('\\outer\\def\\O{oo}\n')
@@ -1322,7 +1320,7 @@ def first_difference(a, b):
             p = x[k][:150] if k < len(x) else '<end>'
             q = y[k][:150] if k < len(y) else '<end>'
             return '%s line %d\n  oracle: %s\n  engine: %s' % (what, k + 1, p, q)
-    # A document can turn compression on itself, and the deflate bytes are not the oracle's: PORTING section 18.  Such a one is compared by what the masks of its log leave.
+    # A document can enable compression itself, and rstex's deflate bytes differ from pdfTeX's.  Such a one is compared by what the masks of its log leave.
     if a.pdf != b.pdf and not (a.compressed and b.compressed):
         if a.pdf is None or b.pdf is None:
             return 'one has a PDF and the other none'
@@ -1398,7 +1396,7 @@ def verdict_of(a, b):
     detail = first_difference(a, b)
     if detail and (shows_past_32_bits(detail.split('engine:')[0]) or wrapped_decision(a, b)):
         return 'wrap', detail
-    # §335 reading a line_stack entry that nothing has set: PORTING section 15, "The line of a file that has no level".
+    # §335 reading an unset line_stack entry.
     if detail and re.search(r'oracle: l\.\d{5,} .*\n  engine: l\.0 ', detail):
         return 'unset', detail
     if detail:

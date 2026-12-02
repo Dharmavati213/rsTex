@@ -6,12 +6,12 @@
 #   random:-N+M:HASH    The same, or it agrees.  For an oracle that gives two answers on one input.
 #   dies:SIGNAL:+M:HASH The oracle dies by this signal, and the candidate ends by itself, and this is the candidate's result, M lines with this hash, since there is nothing to compare it with.
 #
-# Past 2^31 rstex follows docs/PORTING.md section 11: where an i64 in a sum already holds Arch's value it keeps that, and every word wraps, as on this pdfTeX.  So a line with W below is a decision made in such an i64, with what
+# Past 2^31, wide i64 sums keep Arch's value while stored 32-bit words wrap, and every word wraps, as on this pdfTeX.  So a line with W below is a decision made in such an i64, with what
 # follows from it, where rstex gives what Arch's gives on the same tree; that comparison stays exact in the ordinary run of this tool.  Where a line has M, S or O alone, the same.  Each was seen by running both binaries on both trees.
 #
 # W, the width of integer.  Arch configures with --disable-dump-share, which defines NO_DUMP_SHARE, so w2c/config.h makes integer and scaled a long, and the official build does not, so they are an int.
 #     So on the official pdfTeX a sum past 2^31 wraps, which is signed overflow in C, and on Arch's it does not.  Each needs numbers past 2^31: 32768pt in sp, or \count or demerits of that size.
-# M, the memory word.  The same choice makes the word 8 bytes there and 16 on Arch's, so a word read before it was written holds something else: a destination's rectangle under a matrix, and a line box's unset glue, docs/PORTING.md section 15.
+# M, the memory word.  The same choice makes the word 8 bytes there and 16 on Arch's, so a word read before it was written holds something else: a destination's rectangle under a matrix, and a line box's unset glue.
 # S, the source.  Arch's build applies upstream's b50e042b to tex.ch, of 2026-04-20, after the TeX Live 2026 tag: scan_file_name no longer skips a \relax in front of a name.
 # O, an uninitialised read in pdfTeX itself.
 #
@@ -37,8 +37,8 @@ mlist/wrap_delimiter differs:-17+197:e69a2aff135867c6 W: var_delimiter's w in an
 scan/parshapedimen_top dies:11:+24:3947d401340f02a2 W: section 1674's (cur_val+q) div 2, with 2^31-1 and 1, is -2^30 there, so mem[par_shape_ptr+2*cur_val-q] is far outside mem.  It dies every time, 200 of 200, before the log is flushed.  On Arch's and in rstex it is the shape's last line, 3.0pt.
 #
 # M.
-pdfship/dest_stale_words differs:-36+36:480e28678f8e301f Old words, as on known_divergences.txt: under \pdfsetmatrix an xyz destination reads a width, a height and a depth that section 1565 never set, old dimensions on both binaries, and 0 in rstex, which sets them.  And M, which only moves what the binaries have: 2 of the 40 words hold an old glue_set of 2.0, a double, whose high half is sc on an 8-byte word, 16384pt, so those /XYZ are at 17319.054 there.  docs/PORTING.md section 15.
-pdfship/dest_stale_null differs:-40+40:6992f0fca7d6db37 Old words, as on known_divergences.txt: 6 of the 40 destinations stand on an old null, which is -268435455 on both binaries, so /XYZ is 5076.961 or x -4080.697 there, and the others on old dimensions.  In rstex the words are 0.  docs/PORTING.md section 15.
+pdfship/dest_stale_words differs:-36+36:480e28678f8e301f Old words, as on known_divergences.txt: under \pdfsetmatrix an xyz destination reads a width, a height and a depth that section 1565 never set, old dimensions on both binaries, and 0 in rstex, which sets them.  And M, which only moves what the binaries have: 2 of the 40 words hold an old glue_set of 2.0, a double, whose high half is sc on an 8-byte word, 16384pt, so those /XYZ are at 17319.054 there.
+pdfship/dest_stale_null differs:-40+40:6992f0fca7d6db37 Old words, as on known_divergences.txt: 6 of the 40 destinations stand on an old null, which is -268435455 on both binaries, so /XYZ is 5076.961 or x -4080.697 there, and the others on old dimensions.  In rstex the words are 0.
 pdfship/dest_stale_freed_boxes differs:-42+42:e3f9856244ac5211 Old words, as pdfship/dest_stale_words: under \pdfsetmatrix{7 0 0 7} an xyz destination reads words section 1565 never set, those of freed boxes on both binaries and 0 in rstex.  And M, which only moves what the binaries have: five of the 40 hold an old glue_set of 2.0, a double, whose high half is sc on an 8-byte word, 16384pt, which as a width makes x 32645.579 and as a height y 9.9625 for 9.9626 on this binary.
 pdfship/dest_stale_pointer differs:-482+482:6b1bb3605f42c639 Old words, as on known_divergences.txt: the destinations' words hold old pointers into variable-size memory on both binaries, which move their /XYZ, and 0 in rstex.
 pack/expansion_copied_glue differs:-2+2:03b6ee753cb6d3fd Old words, as on known_divergences.txt: a line box whose glue fields were never set, section 840, lies over an old glue_set of 6.44441, and rstex sets the fields to normal and 0.0 and shows no glue set.  And M, which only moves what the binaries show: a copy of a glue node writes its two SyncTeX words as ints, sections 224 and 1928, and on an 8-byte word that int is gr's high half, which leaves a denormal, so "glue set 0.0fil" here for Arch's "glue set 6.44441fil".  One line of the log and of the terminal.
@@ -76,6 +76,6 @@ pdffont/letterspace-missing dies:8:+61:0302dc314a16a849 As on known_divergences.
 pdffont/pk_wide_glyph dies:11:+19:de8904f151c727e5 As on known_divergences.txt: pkin.c's unpack keeps a character's width in the shalfword hbit, negative from 32768 pixels, and a black run that ends the row reads gpower past its 17 entries, a SIGSEGV.
 #
 # Where a node lies, as on known_divergences.txt: a freed node is the next of its size, so lo_mem_max has grown by other steps than the oracle's and main memory fills some tokens from where it fills there, with the same message.
-# docs/PORTING.md section 15, "Where main memory fills".  Both hashes are the Linux runner's of 1 December 2026: the machine the change was made on has no plain format of the official TeX Live.
+# Main memory capacity stop differences (see webmem.rs).  Both hashes are the Linux runner's of 1 December 2026: the machine the change was made on has no plain format of the official TeX Live.
 toks/memory_loop_fragments differs:-2+2:4b2d0cedd52b72a1 where the nodes lie: the loop fills main memory with many small free nodes between the others, and the stop comes at another character of \pad.  Two lines of the context here, four against Arch's.
 toks/memory_loop_words differs:-2+2:2870b557fc247d97 where the nodes lie: a glue node and five character nodes a round, and the stop is at another letter of the round than this binary's, by two lines of the context.  Against Arch's it is at the same one.

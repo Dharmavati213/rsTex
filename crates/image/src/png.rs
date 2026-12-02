@@ -17,7 +17,7 @@
 //!   warnings.
 //!
 //! One that a run can see: the C holds a row of the image at a time, and here the image is one buffer until it is
-//! deflated whole (docs/PORTING.md section 18).  A header that says more than memory holds still fails as it does there,
+//! deflated whole.  A header that says more than memory holds still fails as it does there,
 //! as only the rows the file has are held (`read_image`); but an image whose rows are all there and more than memory
 //! holds ends with `xmalloc`'s message and status 1 where the C goes on.
 

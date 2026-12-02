@@ -11,7 +11,7 @@ Each document compiles the way bench.py does, in one directory that keeps its pa
     write   what a run does by itself from there, or with RSTEX_PAGE_CK=N if --every says so: a chain of page records
     k       RSTEX_RESUME=k and RSTEX_PAGE_READONLY=1: the k-th record, for each one asked for, leaving the chain as it is
 
---keep-pdf leaves each run the PDF the last one left, so that the output cache of DESIGN.md section 9 is at work as well.
+--keep-pdf leaves the previous PDF in place so the output stream cache is exercised as well.
 
 Every run's outputs are compared with the cold run's, byte for byte: the PDF, the log and every side file.  Instructions are exact and first, as for everything on this machine.  Nothing of a
 document is printed: the reasons a trace gives are shown for documents that are not private.

@@ -83,7 +83,7 @@
 //!
 //! None of it runs with tracing that would print, with an interrupt waiting, inside `\csname`, with `webmem.rs` in its fine mode or with
 //! less room than the call took, or under `-ini`, so a format holds nothing of it.  The token heap comes out with other blocks free than the
-//! real path would have left, the case of docs/PORTING.md section 15 that `native_font.rs` has too.
+//! real path would have left, the same stale-word case as `native_font.rs`.
 //!
 //! `RSTEX_NO_CASE_MEMO` runs the real path, and is in a checkpoint's key.  `RSTEX_CASE_MEMO_CHECK` is a test of it, also in the key: it
 //! records every first call, and where the memo would replay, the real path runs under the recorder, and the entry it would make has to

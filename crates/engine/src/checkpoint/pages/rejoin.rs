@@ -1,4 +1,4 @@
-//! A rejoin, DESIGN.md section 7.  A run that resumed from a record because a file changed past it runs the pages the change is on, and some pages later it is again in a state that the last run was in
+//! Page-record rejoin.  A run that resumed from a record because a file changed past it runs the pages the change is on, and some pages later it is again in a state that the last run was in
 //! at one of its records: the same image, but for the places of things in the PDF, and the same files as far as they are still to be read.  What the last run did from that record on is then what this run
 //! would do, so the last run's later records hold for this run too, with those places moved.  They are written to the chain again as such, and the job runs again in this process, from the chain's last record.
 //!

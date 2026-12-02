@@ -1,4 +1,4 @@
-//! The preamble checkpoint, DESIGN.md section 7: the whole image at the moment `\document` is about to run, with the
+//! Preamble checkpoints: snapshots of the engine image at the moment `\document` is about to run, with the
 //! ordered log of what the run asked the outside world, so that a later run can skip the preamble if every answer is
 //! still the same.
 //!
@@ -85,7 +85,7 @@ const SEEN_SLOTS: u64 = 1 << 12;
 /// A stat younger than this might not show a change made just after it: as `crates/kpse/src/index.rs`.
 const RACY_NS: i64 = 2_000_000_000;
 /// A preamble that read this much is worth a checkpoint at once.  Bytes and not the clock, which on a busy machine says ten times what it says on a quiet one, so that a run would decide by its
-/// neighbours.  What a preamble costs goes nearly with what it reads, and one that computes a lot from a little is only written a run later.  DESIGN.md section 16 has what that comes to.
+/// neighbours.  What a preamble costs goes nearly with what it reads, and one that computes a lot from a little is only written a run later.
 const FIRST_SIGHT_BYTES: u64 = 200_000;
 
 const PENDING_DOCUMENT: i32 = 1;
@@ -1863,8 +1863,7 @@ impl Tex {
     /// looks at every byte, read or mapped: the mapped pages are the file's, which the kernel has at hand.
     fn checkpoint_read_image(&mut self, f: &FmtIn, meta: &Meta, start: u64, image_len: u64, image_hash: u64, sum: bool) -> bool {
         let limit = core::mem::offset_of!(Tex, host) as u64;
-        // `hash_tab` too, though a format's is read: most new names are made in the preamble, so what comes after it writes to few of the pages, and looks at the others.
-        // Hello takes 15 faults for its 1 MiB, and the thesis a tenth of a percent more time, from 269 faults more.
+        // Also map `hash_tab` on checkpoint restore: most control sequences are created in the preamble, so the body writes to few of its pages.
         // Found once: asked of each of some 130 spans, a walk of all the sections and their names was 1.3% of a run of hello from its last page record.
         let mapped: Vec<(u64, u64)> = POD_SECTIONS
             .iter()
@@ -1976,7 +1975,7 @@ impl Tex {
         true
     }
 
-    /// What depends on the clock, as §1517 and §1584 would have set it in this run.  DESIGN section 7.
+    /// What depends on the clock, as §1517 and §1584 would have set it in this run.
     fn checkpoint_refresh_clock(&mut self, now: (i32, i32, i32, i32)) {
         let ck = self.v_image.ck;
         let (time, day, month, year) = now;

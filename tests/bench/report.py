@@ -623,7 +623,7 @@ def analyze_part(t_all, ids, extra, pool, tier, part, res, resamples):
     out['reference_failed'] = dict(collections.Counter(r['scenario'] for r in rows if r.get('check') == 'reference-failed' and r['side'] == 'arch'))
     out['reference_failed_ids'] = sorted({r['id'] for r in rows if r.get('check') == 'reference-failed'})
     out['synctex'] = dict(syn)
-    # DESIGN.md: the native diagram path has no scaffolding boxes, so SyncTeX's text differs inside a diagram, and that is a named exception.  Whatever differs elsewhere is not.
+    # The native diagram path has no scaffolding boxes, so SyncTeX text differs inside a diagram by design.  Whatever differs elsewhere is not.
     with_native = {r['id'] for r in rows if r['scenario'] == 'native'}
     out['synctex_differs_without_diagrams'] = sorted({r['id'] for r in rows if r.get('synctex') == 'differs' and r['id'] not in with_native})
     return out

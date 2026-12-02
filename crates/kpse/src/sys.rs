@@ -1,4 +1,4 @@
-//! Everything specific to an operating system in this crate (DESIGN.md section 12).
+//! OS-specific helpers for `rstex-kpse`.
 //!
 //! File names are bytes, as TeX sees them: the name itself on Unix, on Windows WTF-8, that is UTF-8 and the surrogates that a name can hold alone: [`crate::names::bytes_to_wide`].
 use std::ffi::{OsStr, OsString};
@@ -28,7 +28,7 @@ fn stamp_of(m: &std::fs::Metadata) -> Stamp {
     ]
 }
 
-/// Now `path`'s [`Stamp`], DESIGN.md section 12: Windows has size and modification time.
+/// Current [`Stamp`] for `path` (Windows uses size and modification time).
 #[cfg(windows)]
 pub fn file_stamp(path: &[u8]) -> Stamp {
     match std::fs::metadata(path_of(path)) {
@@ -735,7 +735,7 @@ pub enum CacheRule {
     Xdg,
 }
 
-/// The directory for rstex's caches under `rule`, with `get` for the environment: a plain function, so that each system's rule can be tested on any.  DESIGN.md section 12.
+/// Resolves the rstex cache directory under `rule` with `get` for env lookups so each OS rule can be unit-tested.
 pub fn cache_dir_under(rule: CacheRule, get: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
     let nonempty = |name: &[u8]| get(name).filter(|v| !v.is_empty());
     match rule {
@@ -751,7 +751,7 @@ pub fn cache_dir_under(rule: CacheRule, get: &dyn Fn(&[u8]) -> Option<Vec<u8>>) 
     }
 }
 
-/// What DESIGN.md section 12 calls the directory for rstex's caches on this system.  A name that is not absolute counts as none, as the XDG specification says: a cache below the current
+/// Platform cache directory for rstex.  A non-absolute path counts as none, per the XDG specification: a cache below the current
 /// directory would be whatever the document's directory holds, and what is in a cache gets mapped and trusted.
 fn cache_dir_name() -> Option<PathBuf> {
     let rule = if cfg!(windows) {

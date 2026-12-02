@@ -1,4 +1,4 @@
-//! Two states that differ only in where things lie, DESIGN.md section 7.  After an edit that makes a page hold a node more or a token less, `get_node`, `get_avail` and the token heap hand out other
+//! Structural state isomorphism across different heap/mem addresses.  After an edit that makes a page hold a node more or a token less, `get_node`, `get_avail` and the token heap hand out other
 //! places from then on, for good: the state a later page boundary finds is the last run's in all that TeX can tell, and in few of its bytes.  This is the test for that: a walk of both states at once,
 //! from every place outside `mem` and the token heap that holds a pointer into them, which pairs each node and each token list of this run with one of the last run's and compares what the two hold.
 //!
@@ -724,7 +724,7 @@ impl<'a> Trace<'a> {
                         return Err(differ("\\pdfdest"));
                     }
                     // §1565 sets a size only for `fitr`; `do_dest` writes the rectangle it works out into these words and the next, and reads the size from them before
-                    // (PORTING.md section 15, "The rectangle of a destination that has none").
+                    // (unset destination rectangle words).
                     let size = if (c >> 16) & 0xFFFF == PDF_DEST_FITR { (D, X) } else { (X, X) };
                     conditional = vec![size, size, size, (X, X), (if c & 0xFFFF > 0 { tok } else { D }, D), DD];
                     ("\\pdfdest", &conditional)

@@ -5,7 +5,6 @@
 # A line here counts only once the push base holds it, or HEAD for a commit: adding it in the commit that needs it does nothing.
 # So a person looks at the file, confirms it is synthetic or comes from a package, and adds the line to
 # .git/rstex-guard/approved-binaries.txt, which is outside every tree, as well as here with a comment saying what it is.
-# Agents ask for that; they do not do it themselves.
 
 # Vertical colour gradients with no text or shapes, made by tests/ladder/make-images.sh. Viewed.
 fd68e9fa6f412a6eea7c51bdb0b86f4b7b870c82b585697665d91a80a8c01044  tests/ladder/ladder-logo.jpg

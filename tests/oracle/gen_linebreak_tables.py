@@ -180,7 +180,7 @@ CASES = [
     ("hyph_char_too_big", LOOSE + " hyphenchar=256", "b60 g5,1,1 cabc g5,1,1 cdef"),
     ("hyph_uppercase_refused", LOOSE + " hyphenchar=45", "b60 g5,1,1 cAbc g5,1,1 c1Xabc g5,1,1 w cAbc"),
     ("hyph_uppercase_allowed", LOOSE + " hyphenchar=45 uchyph=1 lefthyphenmin=31 righthyphenmin=32", "b60 g5,1,1 cAbc g5,1,1 c1Xabc"),
-    # Section 11: sums past 2^31sp, where the oracle's arithmetic is 64 bits wide.  The test can only ask of these what the
+    # Wide 64-bit sums past 2^31sp, where 64-bit pdfTeX does not wrap.  The test can only ask of these what the
     # port's clamped sums still give, so nothing here discards more than 2^31sp after a break, or subtracts it again
     ("wide_unbreakable", LOOSE, "b16000 b16000 b16000"),
     ("wide_then_text", LOOSE, "b16000 b16000 b16000 g5,1,1 b60 g5,1,1 b60 g5,1,1 b60"),

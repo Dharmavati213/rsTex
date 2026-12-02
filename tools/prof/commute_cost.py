@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-r"""commute_cost.py: what the commute command costs per diagram, DESIGN.md section 10.
+r"""commute_cost.py: per-diagram cost of the commute CLI.
 
     commute_cost.py --commute PATH [-n 5] [--timed 21] [--json FILE]
 

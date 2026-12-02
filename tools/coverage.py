@@ -48,7 +48,7 @@ SRC = os.path.join(ROOT, "crates", "engine", "src")
 
 RENAME = {"type": "ty", "box": "box_reg", "set_lc_code": "set_hc0_lc_code"}
 RUST_NAME_OF_PROC = {"flush_list": "mem_flush_list"}
-# Control macros and others with no Rust counterpart, by design: see docs/PORTING.md.
+# Control macros and others with no Rust counterpart by design.
 MACROS_WITHOUT_RUST = set("""
 debug gubed stat tats init tini Init Tini othercases endcases loop do_nothing return text_char pointer
 sc mtype term_in term_out t_open_out TEX hi ho qi qo si so float unfloat float_constant
@@ -69,7 +69,7 @@ cancel_glue_end cancel_glue_end_end
 """.split())
 
 
-# Features the whole port drops, DESIGN.md section 3.  No file needs a marker for these sections.
+# Omitted legacy pdfTeX features (no marker needed for these sections).
 GLOBALLY_DROPPED = {}
 for _k in range(1881, 1895):
     GLOBALLY_DROPPED[_k] = "MLTeX"

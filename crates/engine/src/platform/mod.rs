@@ -1,4 +1,4 @@
-//! Everything specific to an operating system, DESIGN.md section 12.
+//! OS-specific platform abstraction layer.
 //!
 //! `cfg(unix)`, `cfg(windows)`, `cfg(target_os)`, `libc::` and `windows_sys::` appear here and in
 //! `crates/kpse`, and nowhere else.  Linux-only tuning is a `cfg` inside this module, never a semantic
@@ -7,7 +7,7 @@
 //! Besides `raw.rs`, this is the only part of the engine allowed `unsafe`.
 
 #[cfg(not(all(target_pointer_width = "64", target_endian = "little")))]
-compile_error!("rstex supports only 64-bit little-endian targets (DESIGN.md section 12)");
+compile_error!("rstex supports only 64-bit little-endian targets");
 
 #[cfg(unix)]
 mod unix;

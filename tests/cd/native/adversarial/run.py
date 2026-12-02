@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-r"""Documents written to break the native diagram path, DESIGN.md section 10.  The rule of the game: a diagram that takes the path comes out as real PGF draws it, and a declined one is always fine.
+r"""Adversarial documents testing the native diagram fast path.  The rule of the game: a diagram that takes the path comes out as real PGF draws it, and a declined one is always fine.
 
     python3 -I tests/cd/native/adversarial/run.py --engine WRAPPER [--filter REGEX] [-j N] [--dpi 400] [--work DIR] [--oracle-cache DIR] [--show N] [--fates]
 
@@ -10,7 +10,7 @@ WRAPPER is called as tests/corpus/run.py calls an engine, with -fmt=pdflatex.  A
     %%%% pre            what follows goes before \begin{document}
     %%%% body           what follows goes after it
     %%%% whole          what follows is the whole document, without the head
-    %%%% known WHY      it is known to differ from the oracle, and this says why: DESIGN.md section 10.  Reported as such, and a failure if it comes out equal
+    %%%% known WHY      it is known to differ from the oracle, and this says why.  Reported as such, and a failure if it comes out equal
     %%%% expect FATE    what must become of its first diagram: native, restart for a run that gave up the path and started again, or fallback and words of the reason.  A second word native says the next one takes the path.
 
 A document with no report of a diagram on the path, which is also what a run that started again leaves, is judged against the same engine with the path off: log and PDF the same bytes.  One with such a report is judged against the oracle:

@@ -1,4 +1,4 @@
-//! `rstex --check-tree`: which of the paths that know the installed macros by their hash work on this tree, and for each that does not, what stands in the way and what to do.  DESIGN.md section 10, "Versions"; `docs/BUILD.md` for the user.
+//! `rstex --check-tree`: reports which hash-verified fast paths are armed on the active TeX tree (see `docs/BUILD.md`).
 //!
 //! All of it is an ordinary run of a small document of its own, by this same program, in a directory of the cache: `native_tree_report` in the engine leaves what the tables say in a file, and the log says what became of its diagram.  So what is
 //! reported is what a document gets, and no other run hears of any of this: a path that is off costs time and changes neither a log nor a terminal.
@@ -230,7 +230,7 @@ fn report() -> Result<i32, String> {
         }
     }
 
-    // A checkpoint knows two places by what they do with the clock, expl3's and pgfmath's: DESIGN.md section 7.
+    // Checkpoints recognize two whitelisted clock-reading sites (expl3 and pgfmath).
     if trace.contains("checkpoint: taken") || trace.contains("checkpoint: restored") {
         println!("path=checkpoint state=armed");
     } else if let Some(line) = trace.lines().find_map(|l| l.strip_prefix("rstex: checkpoint: no checkpoint: ")) {

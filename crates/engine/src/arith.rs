@@ -1,6 +1,6 @@
 //! §99-127 Parts 7, 7b: arithmetic with scaled dimensions, random numbers.
 //!
-//! Arch's `integer` is 64 bits, the official pdfTeX's and ours are 32: docs/PORTING.md section 11.  `half` and `xn_over_d`
+//! Arch's `integer` is 64 bits, the official pdfTeX's and ours are 32.  `half` and `xn_over_d`
 //! hold Arch's value in a local `i64`, and the rest is literal in `i32`, with negate and the like wrapping as on the official one.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
@@ -127,7 +127,7 @@ impl Tex {
     }
 
     /// §107
-    /// `t`, `u`, `v` are `i64`, as on Arch's: docs/PORTING.md section 11.  With `arith_error` set, `u` is returned without
+    /// `t`, `u`, `v` are `i64`, matching Arch's 64-bit `integer`.  With `arith_error` set, `u` is returned without
     /// its last division.  It can then be 2^31 or more, which Arch's holds and we wrap: scan_dimen reports
     /// the error whatever the value, but `mu_mult` uses it, for a `\muskip` that `\advance` took past `\maxdimen`.
     pub fn xn_over_d(&mut self, x: i32, n: i32, d: i32) -> i32 {

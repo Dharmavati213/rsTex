@@ -1,4 +1,4 @@
-//! What the `commute` command asks of the engine (DESIGN.md section 10): diagrams from a file, each to a cropped PDF and an SVG, through the native path.
+//! Engine session interface for the `commute` CLI: renders diagrams to cropped PDFs and SVGs via the native path.
 //!
 //! The command gives a [`Config`] and runs the engine as `rstex` would, with `\commutesession` as its first line, or at the end of a preamble.  That control sequence is armed, as `\tikzcd`
 //! is, and `session_step` is what its fetch does.  So all of this happens with the Rust stack as `main_control` has it, and cells and labels go through the main loop like any others.  Each diagram

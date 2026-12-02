@@ -1,15 +1,15 @@
 //! Bytes of a PDF: deflate and inflate, MD5, the chunk writer, and number formatting.
 //!
-//! This is a leaf crate (DESIGN.md sections 6 and 9).  Everything here is a stateless function or a
+//! Leaf crate for PDF I/O and compression.  Everything here is a stateless function or a
 //! plain value that the engine owns; nothing calls back into the engine, opens a file or reads the
 //! environment.  It is pure Rust: `zlib-rs` does the compression.
 //!
 //! | Module | What it holds | C it replaces |
 //! |---|---|---|
-//! | [`flate`] | [`deflate`], [`Deflater`], [`inflate`], [`Inflater`], the levels of DESIGN.md section 9 | `writezip.c`, zlib |
+//! | [`flate`] | [`deflate`], [`Deflater`], [`inflate`], [`Inflater`] | `writezip.c`, zlib |
 //! | [`md5`] | [`md5::md5`], [`Md5`] | `md5.c` |
 //! | [`chunk`] | [`ChunkWriter`], [`Deferred`] | the `pdffile` stream, its seeks in `writestreamlength` |
-//! | [`workers`] | [`DeflatePool`] | nothing: DESIGN.md section 9's whole streams on other threads |
+//! | [`workers`] | [`DeflatePool`] | parallel whole-stream compression |
 //! | [`numfmt`] | [`write_int`], [`write_real`], [`write_hex`], ... | `pdf_print_int` and friends, `%02X` |
 //!
 //! # Writing a PDF
@@ -53,10 +53,10 @@
 //! --check` measures it for zlib-rs 0.6.8 at levels 0, 1, 5 and 6, so at both levels used here.  All of it in one
 //! [`Deflater::finish`] is what [`deflate`] gives.  The same pieces always give the same bytes, and WEB's
 //! pieces come from `pdf_buf`, so a run is reproducible.  But a path that compresses whole streams, like a
-//! worker of DESIGN.md section 9, writes other bytes than one that goes piecemeal, valid as both are, so the engine
+//! worker thread writes different bytes than piecemeal compression, valid as both are, so the engine
 //! writes every stream whole, with a worker or without.
 //!
-//! Levels are those of DESIGN.md section 9, not `\pdfcompresslevel`: see [`level_for`].
+//! Compression levels follow [`level_for`], not raw `\pdfcompresslevel`.
 //! The output does not match the bytes of system zlib, and is not meant to: oracle comparisons of
 //! compressed streams inflate them first, and L6 runs with `\pdfcompresslevel=0`.
 #![forbid(unsafe_code)]

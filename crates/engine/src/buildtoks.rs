@@ -1,7 +1,7 @@
 //! §490-512 Part 27: building token lists.
 //!
 //! A procedure includes every module reachable from it, wherever defined: `tools/web.py tangle NAME`.
-//! Token lists are built on the `tb` stack and not in `mem`: docs/PORTING.md, "Token lists".
+//! Token lists are built on the `tb` stack rather than in `mem`.
 //!
 //! Also here: the C side of the convert primitives, from utils.c and texmfmp.c, and `mod regex`,
 //! which is glibc's regcomp and regexec in the C locale.
@@ -47,7 +47,7 @@ const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
 
 impl Tex {
     /// §490
-    /// Appends to the current token builder instead of returning a tail; see PORTING.md.
+    /// Appends to the current token builder instead of returning a tail.
     pub fn str_toks(&mut self, b: i32) {
         if self.v_image.cm.rec != 0 {
             self.case_memo_strings(0);
@@ -72,7 +72,7 @@ impl Tex {
     }
 
     /// §491
-    /// Appends to the current token builder instead of returning a tail; see PORTING.md.
+    /// Appends to the current token builder instead of returning a tail.
     pub fn the_toks(&mut self) {
         // §1688 Handle \unexpanded or \detokenize and return
         if odd(self.cur_chr) {
@@ -395,7 +395,7 @@ impl Tex {
                 let save_warning_index = self.warning_index;
                 let save_def_ref = self.def_ref;
                 let u = self.buildtoks_save_cur_string();
-                // scan_general_text in this text leaves cur_val=temp_head: PORTING section 15
+                // scan_general_text in this text leaves cur_val=temp_head.
                 let s = self.buildtoks_scan_ext_string(save_scanner_status, save_warning_index, save_def_ref);
                 self.cur_val = self.newcolorstack(s, self.cur_val, booltemp);
                 self.flush_str(s);
@@ -565,7 +565,7 @@ impl Tex {
     }
 
     /// §499
-    /// Returns def_ref (rc 0, never null), not the tail; see PORTING.md.
+    /// Returns def_ref (rc 0, never null), not the tail.
     pub fn scan_toks(&mut self, macro_def: bool, xpand: bool) -> i32 {
         self.scanner_status = if macro_def { DEFINING } else { ABSORBING };
         self.warning_index = self.cur_cs;
@@ -1078,7 +1078,7 @@ impl Tex {
             return; // empty result string
         }
         // `length` is a C `int` on both pdfTeXes, `poolptr` a `long` on Arch's only: from 2^30 on `2 * length` wraps below
-        // zero, and the test passes on both (PORTING section 11).
+        // zero, and the test passes on both.
         let wraps = length > i32::MAX / 2;
         if self.pool_ptr as i64 + length.wrapping_mul(2) as i64 + 1 >= self.pool_size as i64 {
             self.pool_ptr = self.pool_size; // no place for the result; error by str_toks

@@ -1,4 +1,4 @@
-//! Which of the verified sets of macros a run is held against: `native_table.rs`, and DESIGN.md section 10, "Versions".
+//! Selects which verified TeX Live macro profile in `native_table.rs` matches the installed tree.
 //!
 //! A profile is what one tree gave, as a whole, and has passed `tests/cd/native/new_profile.py` as a whole.  So a run takes one, the nearest by `PICK`, and from there on nothing else counts: every hash a diagram asks about is that profile's, and a
 //! macro that another profile has otherwise is as much not as installed as a document's own.  The choice only says which proof to try.  It stands in the image, so a restored run does not make it again and a checkpoint is judged by the files it read,

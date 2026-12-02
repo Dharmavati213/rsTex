@@ -361,7 +361,7 @@ PAGES = [
     ("split_ends_in_penalties", "vsize=100 C100=1000 D100=8", "r10,0 i100,2,0:r5,0/p10000/r5,0/p-10000/r1,0 p1"),
     ("split_deplorable", "vsize=100 C100=1000 D100=500", "r10,0 i100,2,0:r5,0/p3/r600,0 p1"),
     ("split_second_goes_on_the_same_node", "vsize=30 C100=1000 D100=M", "r5,0 i100,2,0:r10,0/p4/r30,0 i100,2,0:r4,0 p1"),
-    # The arithmetic of section 11: with \vsize=\maxdimen the oracle goes past 2^31 and clamps to dimen(n)-height(r).
+    # Wide 64-bit arithmetic: with \vsize=\maxdimen the oracle goes past 2^31 and clamps to dimen(n)-height(r).
     ("sat_w_clamps", "vsize=M C100=1 D100=M", "r10,0 i100,2,0:r16000,0/p5/r16000,0/p4/r16000,0"),
     ("sat_w_clamps_dimen", "vsize=M C100=999 D100=40", "r10,0 i100,2,0:r30,0/p5/r30,0"),
 ]

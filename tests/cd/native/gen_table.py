@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-r"""Generates crates/engine/src/native_table.rs: what the native diagram path knows about the installed tikz-cd, PGF and LaTeX, for each version it has been verified on.  DESIGN section 10.
+r"""Generates crates/engine/src/native_table.rs for each verified TeX Live / tikz-cd / PGF profile.
 
     cargo build --release -p rstex --features rstex-engine/commute-probe --target-dir target/native/probe
     python3 -I tests/cd/native/gen_table.py --engine target/native/probe/release/rstex [--name ID] [--check]

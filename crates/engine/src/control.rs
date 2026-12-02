@@ -1,9 +1,8 @@
 //! §1206-1232 Part 46: the chief executive.
 //!
-//! `main_control` is one function, a state machine over WEB's labels (PORTING section 9), with every
+//! `main_control` is one function, a state machine over WEB's labels, with every
 //! `@<Cases of |main_control|...@>` in place.  `Pc::Reswitch` is the big `case`; what follows it is the character
-//! path of §1211.  MLTeX's `effective_char` is the identity here, and src-specials' tests are dropped (PORTING
-//! section 19), each marked where the line went away.
+//! path of §1211.  MLTeX's `effective_char` is the identity here, and src-specials checks are omitted.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
 #![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
@@ -832,7 +831,7 @@ impl Tex {
             self.main_p = self.new_spec(self.main_p);
             // §1222 Modify the glue specification in main_p according to the space factor
             if self.space_factor() >= 2000 {
-                // A \spaceskip built with \advance can be near 2^31: PORTING section 11.
+                // A \spaceskip built with \advance can be near 2^31.
                 let v = self.add32(self.width(self.main_p), self.extra_space(self.cur_font()));
                 self.set_width(self.main_p, v);
             }

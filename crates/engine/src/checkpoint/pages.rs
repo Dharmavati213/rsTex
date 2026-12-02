@@ -1,4 +1,4 @@
-//! Page records, DESIGN.md section 7: state at page boundaries, so that a run can resume in the middle of a document, after an edit further on.
+//! Page records: incremental state snapshots at page boundaries so a run can resume mid-document after edits further on.
 //!
 //! A chain lives beside the preamble checkpoint `HASH.ck`, in a directory `HASH.pg`, and hangs from it: its head says which checkpoint it belongs to.  Only a run that restored something
 //! writes one.  Each record holds what changed since the record before it: the pages of the image that differ, the observations of the outside world since, how long each output stream was then,

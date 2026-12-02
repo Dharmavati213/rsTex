@@ -1,70 +1,23 @@
-# tikz-cd: exact specification for a native reimplementation
+# tikz-cd Specification
 
-Target: `commute`, a Rust layouter whose output is visually indistinguishable from
-`tikz-cd` without loading PGF.
+Reference specification for `commute`, a native Rust `tikz-cd` layouter matching PGF/TikZ output without loading PGF.
 
-Reference versions (TeX Live 2026 on this machine):
+Reference versions (TeX Live 2026):
 
 | Component | Version | File |
 |---|---|---|
 | tikz-cd | v1.0, 2021/05/04 | `tex/generic/tikz-cd/tikzlibrarycd.code.tex`, `tex/latex/tikz-cd/tikz-cd.sty` |
 | PGF/TikZ | 3.1.11a, 2025-08-29 | `tex/generic/pgf/...` |
-| Documentation | not installed | `/usr/share/texmf-dist/doc` does not exist, so this spec comes from source and experiments only |
-
-Claims carry a tag at row, paragraph or list level:
-
-- **[V]** verified numerically against pdflatex output (see section 1).
-- **[C]** read from the source code, not separately measured.
-- **[I]** inferred.
 
 ---
 
-## 1. How this spec was verified
+## 1. Verification
 
-Two tools compare with pdflatex. **`tests/corpus/cd/compare_library.py`** is the stricter: it feeds the box of every cell and label, as the
-oracle measured them, to `Diagram::layout`, writes the operators with `pdf::emit`, and compares with the oracle's page: every stroke, fill, tip and box origin to the
-number, the picture's box and its width, height and depth to the scaled point, and pgf's operators token for token. What pdfTeX writes itself, its `1 0 0 1 x y cm`, is judged
-through the positions it leads to; a box's contents are not compared. A document's `\tikzset` and `\tikzcdset` are found as text. Policy is `AllowAll`, so
-a macro that hides an arrow shows as a difference to classify. Its `file` command does this diagram by diagram for one file of `tests/cd`.
+Three tools check `commute` against `pdflatex`:
 
-Over `tests/corpus/manifests/cd.json` and `cd.local.json`, 3246 diagrams, TeX Live 2026, on the state of this commit:
-
-| Measure | Result |
-|---|---|
-| Oracle did not get to compare | 328: 137 with a TeX error at the diagram, and in documents the oracle did not finish, 121 never reached, 55 with no page, 15 before the matrix |
-| Judged | 2918 |
-| Declined by the library | 279 |
-| Accepted | 2639 |
-| A macro hides an arrow or a `\\` (with `AllowAll`, the wrong drawing, which `StandardLatex` and the engine's policy decline) | 3 of the 2639 |
-| Same drawing | 2636 of 2639 |
-| Worst deviation of a point | 0.004 bp |
-| Picture box, width, height and depth exact to the scaled point | 2636 of 2636 |
-| pgf's operators the same, token for token | 2072 of 2636, and the other 564 but for the empty `q Q` of `\pgfsetlayers` (section 13) |
-
-The other tool is **`tests/cd/model/`**, a floating-point Python model of sections 6 to 12. It recomputes every stroke, tip, fill,
-text origin and the picture bounding box from the box dimensions of cells and labels only, and compares the result with the operators in the PDF.
-The engine's path goes further: every diagram on it, 2385 of the 3246, has real PGF's content stream byte for byte, by `compare_native.py streams`. It takes fewer than the library accepts, since it also has to prove that a cell's text is what the library takes it for, and that nothing after the diagram could tell (DESIGN section 10).
-It gets to 0.031 bp, which is what the reals of this spec allow (section 8.4), over `tests/cd/*.tex` plus 34 diagrams of the two real documents:
-
-| Measure | Result |
-|---|---|
-| Diagrams matching | 235 |
-| Stroke/fill operators compared | 1382 |
-| Worst coordinate deviation | 0.031 bp; next worst 0.012 bp |
-| Worst bounding-box deviation | 0.0035 pt |
-| Worst text-origin deviation | 0.013 bp |
-
-Not model-compared:
-
-- 10 diagrams skipped because they use syntax the model does not implement:
-  `-Stealth`, `arrow style=math font`, `transform shape`, `execute at begin picture`,
-  `diagrams=`, user styles, and the two undefined keys.
-- 2 diagrams inside `\setbox` that never reach the PDF. Their box sizes were checked by hand.
-- 4 diagrams of `23-unknown-keys.tex` where an error is the expected result: 3 target nonexistent cells, 1 is a
-  bare `&` in `align`. The last one shows as a `DIFF` in the run, which is meaningless for error recovery output.
-- Part of `27-macros-styles-context.tex`: everything after the `align` block cannot be aligned with
-  the log, because amsmath `align` typesets its body twice. That produced one `DIFF` and 2 exceptions. These are harness artefacts, not spec errors, but those diagrams are therefore unverified
-  by the model. Their constructs are verified elsewhere: theorem font in test 18, inline math in test 17.
+- **`tests/corpus/cd/compare_library.py`**: feeds cell and label box dimensions measured by `pdflatex` to `Diagram::layout`, emits operators via `pdf::emit`, and compares strokes, fills, tips, box origins, picture box dimensions (to the scaled point), and PGF operator streams.
+- **`tests/cd/model/`**: a floating-point Python reference model of sections 6–12 used to cross-check geometry formulas against PDF operators.
+- **`tests/corpus/cd/compare_native.py`**: verifies the in-engine fast path against real PGF (box dimensions, content streams, and 400 dpi raster diffs).
 
 ---
 
@@ -75,9 +28,9 @@ Not model-compared:
   (`crates/commute/src/pgfmath.rs`) work in whole scaled points and truncate where TeX does (section 17).
 - PDF output factor: **pgf writes `pt * 0.99627`** (`\pgf@sys@bp`, `pgfsys.code.tex:36`), printed
   by TeX with up to 5 decimals. True bp is 0.996264. Text positions come from pdfTeX and use the
-  true factor with 3 decimals. The difference is under 0.001 bp per 100 pt. [V]
+  true factor with 3 decimals. The difference is under 0.001 bp per 100 pt.
   **PGF 3.1.12 writes `(2x+1)*400/803`**, `-1` for a negative `x`, of `x` in scaled points, by `\pgf@sys@bp@correct`: 0.4pt is `0.39851` there and `0.3985` before. `commute::BpRule` has both; the numbers in this spec
-  are of the first. [V] on 53 lengths, each tree's own macro against the rule, by `tests/cd/native/gen_table.py`.
+  are of the first. on 53 lengths, each tree's own macro against the rule, by `tests/cd/native/gen_table.py`.
 - Names used below:
   - `ex`, `em`: current text font (section 4).
   - `rt`: rule thickness. `ax`: axis height.
@@ -95,38 +48,38 @@ Not model-compared:
 ```
 
 - `\tikzcd` opens with `\iffalse{\fi\ifnum0=`}\fi`, so it can sit inside `tabular`-like
-  alignments. [C], and `tabular` tested in test 27. [V]
+  alignments. `tabular` tested in test 27.
 - `&` is active inside the body and means `\pgfmatrixnextcell`. It must be tokenized after the
   environment starts. Inside amsmath `align`, macro arguments and `\footnote`, the `&` already
   has catcode 4, so pgf raises `Single ampersand used with wrong catcode`. The user fix is
-  `ampersand replacement=\&`. [V tests 23, 27]
-- A native version may accept both catcodes. That is a superset of the oracle. [I]
+  `ampersand replacement=\&`.
+- A native version may accept both catcodes. That is a superset of the oracle.
 - `&[<list>]` adds to the separation before the next column. **Only effective the first time that
-  column is created**, normally row 1. [V test 02]
-- `\\[<list>]` adds to the separation after this row. [V test 02]
+  column is created**, normally row 1.
+- `\\[<list>]` adds to the separation after this row.
 - `<list>` items are comma separated: dimensions (added), `between origins`, `between borders`.
 - `\\` directly before `\end{tikzcd}` **creates an extra row** with one empty cell, of height 0
-  plus `row sep`. This changes the centring and suppresses `1-row diagram`. [V test 16]
-- Nesting tikzcd inside tikzcd gives the error `Diagrams cannot be nested`. [C]
+  plus `row sep`. This changes the centring and suppresses `1-row diagram`.
+- Nesting tikzcd inside tikzcd gives the error `Diagrams cannot be nested`.
 - A blank line (`\par`) inside the body gives `Missing $ inserted`, because cells are math, and cascades
-  into a fatal error stream with no PDF. Not kept in the test files for that reason. [V]
+  into a fatal error stream with no PDF. Not kept in the test files for that reason.
 - Comments and line breaks are fine. Spaces are insignificant in math cells.
 - A nested `\begin{matrix}...&...\end{matrix}` in a cell compiles but widens: the active `&`
   expands to `&\pgf@matrix@correct@calltrue&`, giving an extra array column. Width is 30.49 pt
-  against 20.49 pt with `ampersand replacement=\&`, i.e. one extra `2\arraycolsep`. [V test 26]
+  against 20.49 pt with `ampersand replacement=\&`, i.e. one extra `2\arraycolsep`.
   Keep this behaviour by making the cell separator an active-`&` macro.
 
 ### 3.2 Cells
 
 - A cell starts after skipping spaces. If its first token is `|`, the syntax `|[<node options>]|`
-  gives per-cell options. [C `tikzlibrarymatrix`, V test 26]
+  gives per-cell options.
 - Cell types:
   - **Truly empty** (no tokens before `&`/`\\`): no node at all, zero metrics. An arrow to it is an
-    error `No shape named tikz@f@N-r-c`. [V tests 23, 26]
-  - `{}` or a cell holding only `\arrow`: has a node with an empty box (`w=h=d=0`). [V test 26]
-  - With env option `nodes in empty cells`: empty cells also get a node with an empty box. [V test 26]
+    error `No shape named tikz@f@N-r-c`.
+  - `{}` or a cell holding only `\arrow`: has a node with an empty box (`w=h=d=0`).
+  - With env option `nodes in empty cells`: empty cells also get a node with an empty box.
 - Macro expansion is live. User macros may hide `\arrow`, `\\`, cell content. Example:
-  `\newcommand{\pb}{\arrow[dr,phantom,"\lrcorner" very near start]}`. [V test 27]
+  `\newcommand{\pb}{\arrow[dr,phantom,"\lrcorner" very near start]}`.
   So the implementation must run inside the normal TeX expansion loop, not pre-scan source text.
 
 ### 3.3 Arrow commands
@@ -135,17 +88,17 @@ Commands are recorded while the cell is scanned and drawn after the matrix, in s
 
 New syntax: `\arrow[<opts>]` or `\ar[<opts>]`.
 
-| Old syntax [V test 19] | Meaning |
+| Old syntax | Meaning |
 |---|---|
 | `\arrow{r}` | `to=r` |
 | `\arrow[o]{r}[lo1]{f}[lo2]{g}` | `to={r},o,"{f}"{lo1},"{g}"{lo2}` |
 | `\rar \lar \dar \uar \urar \ular \drar \dlar` | `\arrow{r}` etc. with `[o]` and labels following |
 
-Scanning quirks [C]:
+Scanning quirks:
 
 - `\arrow[...]` followed (after optional spaces) by `{` is parsed as old syntax. In
   `A \arrow[r] {B} & C`, the `{B}` becomes `to={B}` placed *before* the options, so `r` overrides it
-  and `B` silently vanishes from the cell. No error. [V]
+  and `B` silently vanishes from the cell. No error.
 - The bracket argument is delimited by the first `]` outside braces, so write `"{[x]}"`.
 
 ### 3.4 Option lists
@@ -162,13 +115,13 @@ Comma separated with brace protection. A label item starts with `"`:
 ```
 
 - `<text>` ends at the next `"` outside braces.
-- Commas in text need braces: `"{f,g}"`. `"a=b"` works unbraced. [V test 25]
+- Commas in text need braces: `"{f,g}"`. `"a=b"` works unbraced.
 
 ---
 
 ## 4. Font parameters
 
-Read at use time, in the **ambient** font. `font=` inside a cell or label does not change them. [V tests 16, 18]
+Read at use time, in the **ambient** font. `font=` inside a cell or label does not change them.
 
 | Symbol | Definition | Notes |
 |---|---|---|
@@ -177,7 +130,7 @@ Read at use time, in the **ambient** font. `font=` inside a cell or label does n
 | `rt` | `\fontdimen8\textfont3` | after `$\relax$` to refresh math fonts |
 | `ax` | `\fontdimen22\textfont2` | same |
 
-Measured [V]:
+Measured:
 
 | Context | ex | em | rt | ax |
 |---|---|---|---|---|
@@ -189,8 +142,8 @@ Measured [V]:
 | article `\Huge` (24.88pt) | 10.71062 | 22.82086 | 0.39998 | 6.22 |
 | article `\ttfamily` | 4.30554 | 10.4999 | 0.39998 | 2.5 |
 | theorem italic, cmti10 | 4.30554 | 10.22217 | 0.39998 | 2.5 |
-| thesis: scrartcl 12pt, T1, lmodern, amsmath | 5.16667 | 11.74983 | 0.39998 | 3.0 |
-| LMB: scrbook 11pt, T1, lmodern, amsmath | 4.71451 | 10.95 | 0.39998 | 2.73749 |
+| scrartcl 12pt, T1, lmodern, amsmath | 5.16667 | 11.74983 | 0.39998 | 3.0 |
+| scrbook 11pt, T1, lmodern, amsmath | 4.71451 | 10.95 | 0.39998 | 2.73749 |
 
 `rt` stayed 0.39998 at every size because the extension font is not size-scaled in these setups.
 Read it from the font and never derive it. Line width therefore does **not** grow with `\Huge`,
@@ -203,12 +156,12 @@ while `ex` and `em` (and so spacing, `Rightarrow` gap, shifts) do.
 ### 5.1 Resolution model
 
 Key lookup is pgfkeys-like. Options run in `/tikz/commutative diagrams`, with this `.unknown`
-handler [C, lines 91-107]:
+handler:
 
 1. If the key name consists only of `r d l u` (any count, empty excluded): it sets the arrow target
    relative to the current cell. The value is ignored. Last one wins, no accumulation between keys.
 2. Otherwise retry as `/tikz/<key>=<value>`.
-3. `/tikz/.unknown` tries, in order [C, tikz.code.tex:1653]:
+3. `/tikz/.unknown` tries, in order:
    - `/pgf/<key>`
    - a color (name contains `!`, or is a defined color): sets stroke, fill and text color
    - contains `-`: arrow spec
@@ -216,11 +169,11 @@ handler [C, lines 91-107]:
    - otherwise the error `I do not know the key '/tikz/<key>'`, which is recoverable (key ignored).
 
 Handlers bind in the **current path**, so `every node/.style={...}`, `column 2/.style={...}` written
-in tikzcd options define `/tikz/commutative diagrams/...` and have **no effect**. [V test 16]
-`/tikz/every node/.style` is required for an effect. [C]
+in tikzcd options define `/tikz/commutative diagrams/...` and have **no effect**.
+`/tikz/every node/.style` is required for an effect.
 
-`\tikzset{x/.style={hook}}` fails because `hook` is not a `/tikz` key; `\tikzcdset` is needed. [V test 23]
-`\tikzset{lab/.style={"#1"}}` works. [V test 27]
+`\tikzset{x/.style={hook}}` fails because `hook` is not a `/tikz` key; `\tikzcdset` is needed.
+`\tikzset{lab/.style={"#1"}}` works.
 
 `\tikzset` runs in `/tikz`, `\tikzcdset` in `/tikz/commutative diagrams`, and `<path>/.cd` moves a list to
 another directory. A style made in `/tikz` reads its keys in `/tikz`: `dashed` there is `/tikz/dashed`
@@ -228,16 +181,15 @@ another directory. A style made in `/tikz` reads its keys in `/tikz`: `dashed` t
 A key written `/tikz/commutative diagrams/k` is tikz-cd's from anywhere, `commutative diagrams/k` from `/tikz`, and `/tikz/k` is TikZ's.
 The options of `|[...]|` are read in `/tikz`, those of an arrow, a label and `cells=` in tikz-cd's directory: `\tikzcdset{s/.style={inner sep=1pt}}` works in
 `cells={s}` and is an error in `|[s]|`.
-A key of tikz-cd hides what `/tikz` has by that name when reached from a diagram's options. [V test 28]
+A key of tikz-cd hides what `/tikz` has by that name when reached from a diagram's options.
 
 A key's name is what TeX read: a line end and runs of spaces inside it are one space, so `bend⏎   left` is
-`bend left`. [V test 28]
+`bend left`.
 
-What the library does with the document's keys, in line with DESIGN section 10 (recognised subset, or real PGF
-for this one diagram):
+Handling of document-defined keys (recognised subset, or fallback to real PGF for that diagram):
 
 - It takes them as text (`preset`, as `\tikzcdset` would) or asks a `UserKeys` for the replacement text of
-  `\pgfk@.../.@cmd` and of `/.@def`, and for what a colour's name means, which is how the engine gets at what it did not see being set. The engine answers from `eqtb` at the diagram, so groups and macros are as TeX has them: DESIGN section 10.
+  `\pgfk@.../.@cmd` and of `/.@def`, and for what a colour's name means, which is how the engine gets at what it did not see being set. The engine answers from `eqtb` at the diagram, so groups and macros are as TeX has them.
   A name of colour asked of it is what `\definecolor` left, base colours included; `base_colors` says whether a mix can be worked out from `color.rs`.
 - `.style`, `.append style` and `.default` are understood, `#1` included. So is `.initial` on `row sep/<name>`
   and `column sep/<name>`. A key made by `.code` and its like is known to be there, and harmless until it is used; then the
@@ -262,8 +214,8 @@ crossing over clearance=+1.5ex, shift left/.default=+0.56ex, shift right/.defaul
 
 | Named sep | tiny | small | scriptsize | normal | large | huge |
 |---|---|---|---|---|---|---|
-| `row sep` | .45em | .9em | 1.35em | 1.8em | 2.7em | 3.6em |
-| `column sep` | .6em | 1.2em | 1.8em | 2.4em | 3.6em | 4.8em |
+| `row sep` |.45em |.9em | 1.35em | 1.8em | 2.7em | 3.6em |
+| `column sep` |.6em | 1.2em | 1.8em | 2.4em | 3.6em | 4.8em |
 
 Evaluation order of options:
 
@@ -275,28 +227,28 @@ Evaluation order of options:
 
 ### 5.3 Environment keys
 
-| Key | Meaning | Status |
-|---|---|---|
-| `row sep=`, `column sep=` | Named size, else a list as in 3.1. `\tikzcdset{row sep/normal=1cm}` redefines a name. A new one has to be made by `row sep/<name>/.initial=2cm`: `row sep/<name>=2cm` is the error `I do not know the key`, and later `Unknown function <name>` | [V tests 28, 31, the error by hand] |
-| `sep=` | Both; named sizes resolve per axis | [V] |
-| `cells={<opts>}` | Append to `every cell`, which runs in the cell's scope and outside its node: `draw` here asks for no border, and `draw=<c>` leaves only the stroke's colour. `cells={nodes={...}}` reaches the cell's node: `draw` there also widens the cell metrics (section 7). As `every node` runs when the node starts, after all of `every cell`, what `nodes=` sets there holds against every cell's own keys before or after it, `cramped`'s `inner sep` and a `\tikzcdset` among them: `cells={nodes={inner sep=1pt}},cramped` has 1pt. A cell's `\|[...]\|` comes last. `nodes=` among those, or within `nodes=`, comes after `every node` has run and reaches no node of the diagram; the library declines it | [V test 38] |
-| `nodes={<opts>}` | `/tikz/nodes`: appended to `every node`, so it also hits the matrix node and the labels | [C] |
-| `arrows={<opts>}` | Append to `every arrow` | [V] |
-| `labels={<opts>}` | Append to `every label` | [V] |
-| `diagrams={<opts>}` | Append to `every diagram` | [C] |
-| `every arrow/.append style={}` and likewise `every label`, `every cell`, `every matrix`, `every diagram` | | [V] |
-| `execute before arrows={<tex>}` | Runs after the matrix, before the arrows | [C] |
-| `ampersand replacement=\x` | `\x` means next cell instead of `&` | [V] |
-| `cramped` | `every matrix`: `inner sep=-0.3em`; `every cell`: `inner sep=+0.3em` | [V] |
-| `math mode=false` | Cells and labels without `$...$`. Label `font` is then inert (text size) | [V] |
-| `background color=<c>` | Used by `description` fill, `crossing over` halo, `double line` inner stroke. The value is a name that xcolor reads where it is used: the initial `white` is the colour `white` is there, `0 0 0 0 k` under xcolor's `cmyk`, `1 1 1 rg` under `rgb`, or what the document defined | [V] |
-| `crossing over clearance=<dim>` | Halo width | [V] |
-| `baseline=<dim>` or `baseline=(<coord>)` | See section 12 | [V] |
-| `nodes in empty cells` | See 3.2 | [V] |
-| `font=<cmd>` | `/tikz/font`: text font of all cells. Not labels (they set their own `font`). Not `ex`/`em`. It is the picture's, and `every cell` runs in each cell's scope after it, so a font that `every cell` sets, by `cells=`, `every cell/.append style`, `\tikzcdset` or a `nodes=` there, is the cells' whatever the order of the two: `[cells={font=\large},font=\small]` has `\large` cells, as `[font=\small,cells={font=\large}]` has. A cell's own `font=` comes last | [V test 39] |
-| `scale=<x>` | Not on cells, labels or straight arrows, as far as the eye goes; but it scales what `shift left`, `bend` and `distance` say, and every point of an arrow goes through it and back with what that rounds, 0.002 bp. Only `scale=1` is taken here | [V test 16, 28] |
-| `arrow style=Latin Modern\|tikz\|math font` | Section 9.6 | [V] / math font [C] |
-| `N-row diagram/.style={...}` | `.try` after the matrix, `N` = row count | [C] |
+| Key | Meaning |
+|---|---|
+| `row sep=`, `column sep=` | Named size, else a list as in 3.1. `\tikzcdset{row sep/normal=1cm}` redefines a name. A new one has to be made by `row sep/<name>/.initial=2cm`: `row sep/<name>=2cm` is the error `I do not know the key`, and later `Unknown function <name>` |
+| `sep=` | Both; named sizes resolve per axis |
+| `cells={<opts>}` | Append to `every cell`, which runs in the cell's scope and outside its node: `draw` here asks for no border, and `draw=<c>` leaves only the stroke's colour. `cells={nodes={...}}` reaches the cell's node: `draw` there also widens the cell metrics (section 7). As `every node` runs when the node starts, after all of `every cell`, what `nodes=` sets there holds against every cell's own keys before or after it, `cramped`'s `inner sep` and a `\tikzcdset` among them: `cells={nodes={inner sep=1pt}},cramped` has 1pt. A cell's `\|[...]\|` comes last. `nodes=` among those, or within `nodes=`, comes after `every node` has run and reaches no node of the diagram; the library declines it |
+| `nodes={<opts>}` | `/tikz/nodes`: appended to `every node`, so it also hits the matrix node and the labels |
+| `arrows={<opts>}` | Append to `every arrow` |
+| `labels={<opts>}` | Append to `every label` |
+| `diagrams={<opts>}` | Append to `every diagram` |
+| `every arrow/.append style={}` and likewise `every label`, `every cell`, `every matrix`, `every diagram` | |
+| `execute before arrows={<tex>}` | Runs after the matrix, before the arrows |
+| `ampersand replacement=\x` | `\x` means next cell instead of `&` |
+| `cramped` | `every matrix`: `inner sep=-0.3em`; `every cell`: `inner sep=+0.3em` |
+| `math mode=false` | Cells and labels without `$...$`. Label `font` is then inert (text size) |
+| `background color=<c>` | Used by `description` fill, `crossing over` halo, `double line` inner stroke. The value is a name that xcolor reads where it is used: the initial `white` is the colour `white` is there, `0 0 0 0 k` under xcolor's `cmyk`, `1 1 1 rg` under `rgb`, or what the document defined |
+| `crossing over clearance=<dim>` | Halo width |
+| `baseline=<dim>` or `baseline=(<coord>)` | See section 12 |
+| `nodes in empty cells` | See 3.2 |
+| `font=<cmd>` | `/tikz/font`: text font of all cells. Not labels (they set their own `font`). Not `ex`/`em`. It is the picture's, and `every cell` runs in each cell's scope after it, so a font that `every cell` sets, by `cells=`, `every cell/.append style`, `\tikzcdset` or a `nodes=` there, is the cells' whatever the order of the two: `[cells={font=\large},font=\small]` has `\large` cells, as `[font=\small,cells={font=\large}]` has. A cell's own `font=` comes last |
+| `scale=<x>` | Not on cells, labels or straight arrows, as far as the eye goes; but it scales what `shift left`, `bend` and `distance` say, and every point of an arrow goes through it and back with what that rounds, 0.002 bp. Only `scale=1` is taken here |
+| `arrow style=Latin Modern\|tikz\|math font` | Section 9.6 |
+| `N-row diagram/.style={...}` | `.try` after the matrix, `N` = row count |
 
 ### 5.4 Arrow keys
 
@@ -308,15 +260,15 @@ Evaluation order of options:
 | `to=<x>` | Target. Resolution order: `<matrix>-<x>` is a node (so `2-3`), else a direction string relative to the current cell, else a plain node name (alias or label name) |
 | `from=<x>` | Same for the start |
 
-Default start and target are both the current cell. [V]
+Default start and target are both the current cell.
 
 Label names must already exist when the arrow runs, so they must come from earlier arrows.
-Cell aliases and `r-c` references may point anywhere. [V tests 12, 21]
+Cell aliases and `r-c` references may point anywhere.
 
 A self-arrow without `loop` (`\arrow[]`) draws a stub: start and end are the centre, direction falls
-back to `(0,1)`, giving a length-`lw` stroke with an upward tip. [V test 26]
+back to `(0,1)`, giving a length-`lw` stroke with an upward tip.
 
-#### Style keys (both ends, lines 437-465) [V tests 03-05]
+#### Style keys (both ends, lines 437-465)
 
 Tip names are from 9.2. `dbl` means the key also runs `double line`.
 
@@ -350,12 +302,12 @@ Tip names are from 9.2. `dbl` means the key also runs `double line`.
 | `leftsquigarrow` | to | cap | squiggly |
 | `leftrightsquigarrow` | to | to | squiggly |
 
-**Not defined in v1.0** [V test 23]: `Rrightarrow`, `tail reversed`. The oracle reports
+**Not defined in v1.0**: `Rrightarrow`, `tail reversed`. The oracle reports
 `I do not know the key '/tikz/Rrightarrow'`, ignores the key and draws the default arrow.
 quiver.sty defines `tail reversed` (start = to), `2tail reversed` (start = implies), `2tail` and `no body`; all but `2tail` are
-taken here. [V test 30]
+taken here.
 
-#### One-end keys [V test 06]
+#### One-end keys
 
 | Key | Effect |
 |---|---|
@@ -377,26 +329,26 @@ one-end key.
 
 | Key | Meaning |
 |---|---|
-| `dashed` (cd version) | `dash pattern=on 7*lw off 4*lw`, phase 0, with `lw` **at key time**: `thick,dashed` gives 5.6/3.2 pt, `dashed,thick` gives 2.8/1.6 pt. With `Rightarrow,thick,dashed` it uses `lw`=.8, not `L` [V test 15] |
-| `dotted`, `densely dotted`, `loosely dotted` | `on lw off 2pt`, `off 1pt`, `off 4pt`, `lw` at key time [V dotted, C others] |
-| `densely dashed`, `loosely dashed` | `on 3pt off 2pt`, `on 3pt off 6pt` [C] |
-| `dash pattern=on a off b ...` | Literal [V] |
+| `dashed` (cd version) | `dash pattern=on 7*lw off 4*lw`, phase 0, with `lw` **at key time**: `thick,dashed` gives 5.6/3.2 pt, `dashed,thick` gives 2.8/1.6 pt. With `Rightarrow,thick,dashed` it uses `lw`=.8, not `L` |
+| `dotted`, `densely dotted`, `loosely dotted` | `on lw off 2pt`, `off 1pt`, `off 4pt`, `lw` at key time |
+| `densely dashed`, `loosely dashed` | `on 3pt off 2pt`, `on 3pt off 6pt` |
+| `dash pattern=on a off b ...` | Literal |
 | `squiggly` or `squiggly={<decoration keys>}` | Section 10.3 |
 | `double line` | Section 10.2 |
-| `double`, `double distance=<d>` | `/tikz`: outer `2L+0.6pt`, inner `0.6pt`; or outer `2L+d`, inner `d`. Tips scale with the outer width and get huge [V test 15]. With `double line` the last of them counts, and a bare `double` does not undo it (10.2) [V test 36]. The inner line is stroked in `\pgfinnerstrokecolor`, initially the name `white`, not the background colour: `double=<c>` makes it `c` and `double line` the background colour's name, whichever key comes last; plain `double` leaves it [V native r7-colors-double-inner] |
-| `thick` etc. | `ultra thin` .1, `very thin` .2, `thin` .4, `semithick` .6, `thick` .8, `very thick` 1.2, `ultra thick` 1.6 pt [V thick, ultra thin] |
-| `line width=<d>` | [V] |
-| `draw=<c>` | Stroke color only; the tip also fills with it. Label text unaffected [V] |
-| `draw=none` | No stroke, no tips, labels stay, path points still count in the bbox [V] |
-| `<color>` or `color=<c>` | Stroke, fill and text color of labels [V test 15] |
-| `text=<c>` | Text color of labels only. It, `color=` and `<color>` all set `\tikz@textcolor`, so the last of them in the arrow's options, those of `arrows=` first, colours the labels: `text=red,blue` gives blue ones [V test 35] |
-| `opacity=<x>` | `/pgf@CAx gs /pgf@cax gs`, needs ExtGState resources [V raw, test 15] |
+| `double`, `double distance=<d>` | `/tikz`: outer `2L+0.6pt`, inner `0.6pt`; or outer `2L+d`, inner `d`. Tips scale with the outer width and get huge. With `double line` the last of them counts, and a bare `double` does not undo it (10.2). The inner line is stroked in `\pgfinnerstrokecolor`, initially the name `white`, not the background colour: `double=<c>` makes it `c` and `double line` the background colour's name, whichever key comes last; plain `double` leaves it |
+| `thick` etc. | `ultra thin`.1, `very thin`.2, `thin`.4, `semithick`.6, `thick`.8, `very thick` 1.2, `ultra thick` 1.6 pt |
+| `line width=<d>` | |
+| `draw=<c>` | Stroke color only; the tip also fills with it. Label text unaffected |
+| `draw=none` | No stroke, no tips, labels stay, path points still count in the bbox |
+| `<color>` or `color=<c>` | Stroke, fill and text color of labels |
+| `text=<c>` | Text color of labels only. It, `color=` and `<color>` all set `\tikz@textcolor`, so the last of them in the arrow's options, those of `arrows=` first, colours the labels: `text=red,blue` gives blue ones |
+| `opacity=<x>` | `/pgf@CAx gs /pgf@cax gs`, needs ExtGState resources |
 | `crossing over` | Section 10.4 |
-| `shorten=`, `shorten <=`, `shorten >=` | Section 9.3 [V] |
-| `->`, `<-`, `<->`, `-` | `/tikz` tips, `>` of 9.5; `-` means no tip [V tests 15, 29] |
-| `solid` | `/tikz`: an empty dash pattern [V test 28] |
-| `overlay` | Neither the arrow nor its labels count for the picture's box [V test 28] |
-| `auto`, `auto=false`, `left`, `right`, `above`, `below` without a value | No effect: every label's `every label` sets `auto` after them, and its own keys decide [V test 28]. With a value they move the labels and are declined here |
+| `shorten=`, `shorten <=`, `shorten >=` | Section 9.3 |
+| `->`, `<-`, `<->`, `-` | `/tikz` tips, `>` of 9.5; `-` means no tip |
+| `solid` | `/tikz`: an empty dash pattern |
+| `overlay` | Neither the arrow nor its labels count for the picture's box |
+| `auto`, `auto=false`, `left`, `right`, `above`, `below` without a value | No effect: every label's `every label` sets `auto` after them, and its own keys decide. With a value they move the labels and are declined here |
 
 #### Geometry keys
 
@@ -404,56 +356,56 @@ one-end key.
 |---|---|
 | `shift left[=x]`, `shift right[=x]` | Section 8.3 |
 | `xshift=`, `yshift=`, `shift={(x,y)}` | Section 8.3 |
-| `transform nodes={<transform>}` | Applies only to the two end coordinates [C] |
-| `transform canvas={xshift=..,yshift=..,...}` | PDF `cm` around the whole arrow and its labels; excluded from the bbox [V] |
-| `start anchor=[<transform>]<anchor>`, `end anchor=` | Section 8.1, 8.3 [V] |
-| `bend left[=a]`, `bend right[=a]` | Section 8.2. Default angle 30 [V] |
-| `in=`, `out=`, `looseness=`, `in looseness=`, `out looseness=`, `distance=`, `min distance=`, `max distance=` | Section 8.2 [V] |
-| `relative` | Forces the relative form [C] |
-| `loop`, `loop right`, `loop above`, `loop left`, `loop below` | Section 8.2 [V] |
-| `curve={height=<h>,pos=<p>}` of quiver.sty | Section 8.5 [V test 30] |
+| `transform nodes={<transform>}` | Applies only to the two end coordinates |
+| `transform canvas={xshift=..,yshift=..,...}` | PDF `cm` around the whole arrow and its labels; excluded from the bbox |
+| `start anchor=[<transform>]<anchor>`, `end anchor=` | Section 8.1, 8.3 |
+| `bend left[=a]`, `bend right[=a]` | Section 8.2. Default angle 30 |
+| `in=`, `out=`, `looseness=`, `in looseness=`, `out looseness=`, `distance=`, `min distance=`, `max distance=` | Section 8.2 |
+| `relative` | Forces the relative form |
+| `loop`, `loop right`, `loop above`, `loop left`, `loop below` | Section 8.2 |
+| `curve={height=<h>,pos=<p>}` of quiver.sty | Section 8.5 |
 
 #### Shorthands that set anything on labels too
 
 - `phantom`: `draw=none` plus `labels={font=,anchor=center}`. So label text is textstyle and
-  centred; order relative to the label in the option list does not matter. [V] Being `labels=`, it is appended to `every label`
+  centred; order relative to the label in the option list does not matter. Being `labels=`, it is appended to `every label`
   where it stands: after the diagram's `labels=` and what `\tikzcdset` appended, which it so overrides, and among the arrow's own
   `labels=`, those of `arrows=` first, in the order written: `labels={font=\small},phantom` is textstyle, `phantom,labels={font=\small}`
-  is `\small`. A label's own options still come last. [V test 37]
+  is `\small`. A label's own options still come last.
 - `near start` and the like at arrow level set the default `pos`. `swap` at arrow level toggles
-  the default side. Label options then override or toggle again. [V test 07]
+  the default side. Label options then override or toggle again.
 
 ### 5.5 Label keys
 
 | Key | Meaning |
 |---|---|
 | `'`, `swap` | Toggle side |
-| `at start`, `very near start`, `near start`, `midway`, `near end`, `very near end`, `at end` | pos = 0, .125, .25, .5, .75, .875, 1 |
-| `pos=<t>` | Also values outside [0,1] [C] |
-| `description` | `anchor=center`, `fill=<background color>`. Rectangle shape, so **bbox centre**, not axis [V] |
-| `marking` | `font=` (textstyle), `sloped`, `shape=asymmetrical rectangle`, `anchor=center`, so centred on the math axis and rotated with the line [V test 07] |
-| `anchor=<a>` | Explicit, turns auto off [V] |
-| `above[=d]`, `below[=d]`, `left[=d]`, `right[=d]` | Anchor south/north/east/west, auto off, optional translation d [V test 25] |
-| `sloped` | Section 11 [V] |
-| `allow upside down` | Keep `R` rotated by `T` even if `T.x<0` [V test 15] |
-| `inner sep=`, `inner xsep=`, `inner ysep=`, `outer sep=`, `minimum width=`, `minimum height=` | [V inner sep] |
-| `font=<cmd>` | **Replaces** the `\scriptstyle` setup. `font=\footnotesize` gives textstyle at 8pt [V test 16] |
-| `text=<c>`, `<color>` | Text color [V] |
-| `fill=<c>` | Rectangle fill [V] |
-| `name=<n>`, `alias=<n>` | Node name for `from`/`to` [V name] |
-| `xshift=`, `yshift=`, `shift={(x,y)}`, `rotate=` | Node transform after pos, auto anchor unchanged [V] |
-| `scale=` | A node's own transform, so its shape and text scale too, about what `pos` gave, and the shifts after it scale [V test 28] |
-| `overlay` | This label does not count for the picture's box [V test 28] |
-| `color=<c>`, `<color>`, `fill=<c>` as operators | Section 10.5 [V test 28] |
+| `at start`, `very near start`, `near start`, `midway`, `near end`, `very near end`, `at end` | pos = 0,.125,.25,.5,.75,.875, 1 |
+| `pos=<t>` | Also values outside [0,1] |
+| `description` | `anchor=center`, `fill=<background color>`. Rectangle shape, so **bbox centre**, not axis |
+| `marking` | `font=` (textstyle), `sloped`, `shape=asymmetrical rectangle`, `anchor=center`, so centred on the math axis and rotated with the line |
+| `anchor=<a>` | Explicit, turns auto off |
+| `above[=d]`, `below[=d]`, `left[=d]`, `right[=d]` | Anchor south/north/east/west, auto off, optional translation d |
+| `sloped` | Section 11 |
+| `allow upside down` | Keep `R` rotated by `T` even if `T.x<0` |
+| `inner sep=`, `inner xsep=`, `inner ysep=`, `outer sep=`, `minimum width=`, `minimum height=` | |
+| `font=<cmd>` | **Replaces** the `\scriptstyle` setup. `font=\footnotesize` gives textstyle at 8pt |
+| `text=<c>`, `<color>` | Text color |
+| `fill=<c>` | Rectangle fill |
+| `name=<n>`, `alias=<n>` | Node name for `from`/`to` |
+| `xshift=`, `yshift=`, `shift={(x,y)}`, `rotate=` | Node transform after pos, auto anchor unchanged |
+| `scale=` | A node's own transform, so its shape and text scale too, about what `pos` gave, and the shifts after it scale |
+| `overlay` | This label does not count for the picture's box |
+| `color=<c>`, `<color>`, `fill=<c>` as operators | Section 10.5 |
 
 Empty label `""{name=x}` is the standard way to make a 2-cell anchor. It has a node with `w=h=d=0`
-and is placed with auto like any other label. [V test 21, thesis line 923]
+and is placed with auto like any other label.
 
 ---
 
 ## 6. Typesetting cells and labels, node geometry
 
-### 6.1 Boxes [C, V via dimensions]
+### 6.1 Boxes
 
 ```
 cell box  = \hbox{ <font option> $ { <tokens> } $ }      text style, not display style
@@ -462,15 +414,15 @@ label box = \hbox{ <font option> $ \scriptstyle { <tokens> } $ }
 
 - The `\scriptstyle` is delivered by `\everymath`, so a label's own `\displaystyle` still works.
 - The braces are a real math sub-group (`\bgroup..\egroup`), with `\unskip` after it. Italic correction
-  of a single letter is kept: `C` measures 7.86249 pt, not 7.15 pt. [V]
+  of a single letter is kept: `C` measures 7.86249 pt, not 7.15 pt.
 - No strut: cell height and depth are those of the content. `text height=` and `text depth=` override
-  the box `\ht`/`\dp` before geometry. [V test 26] A negative one counts as 0pt: `\tikz@fig@continue`
+  the box `\ht`/`\dp` before geometry. A negative one counts as 0pt: `\tikz@fig@continue`
   puts the box in an `\hbox` of its own after setting them, and `hpack` starts height and depth at 0.
 - `rounded corners=r` on a cell's `draw` is sharp only at 0pt; a negative `r` turns the corners outward,
   the same path with the sign of `r`, and is not shortened.
-- `\mathsurround` applies if the document sets it. [C]
+- `\mathsurround` applies if the document sets it.
 - `\arrow` commands in a cell leave nothing in the box.
-- Color: text uses `.`, the current color at the start of the picture, unless overridden. [V test 15]
+- Color: text uses `.`, the current color at the start of the picture, unless overridden.
 
 ### 6.2 Rectangle and asymmetrical rectangle
 
@@ -479,14 +431,14 @@ minimum size 1 pt.
 
 ```
 W = max(w + 2*ixs, 1pt)                 H = max(h + d + 2*iys, 1pt)
-NE = ( W/2 + w/2 + ox ,  H/2 + (h-d)/2 + oy )
-SW = (-W/2 + w/2 - ox , -H/2 + (h-d)/2 - oy )
+NE = ( W/2 + w/2 + ox,  H/2 + (h-d)/2 + oy )
+SW = (-W/2 + w/2 - ox, -H/2 + (h-d)/2 - oy )
 cx = w/2                 cy = (h-d)/2
 ```
 
 Coordinates are relative to the box's left end on its baseline.
 
-Outer sep values [V]:
+Outer sep values:
 
 - Cells: line width in force at cell time, 0.4 pt, so `ox=oy=0.2pt`. Env option `line width=1pt`
   makes it 0.5 pt, and leaves arrows at `rt`. [test 15]
@@ -496,7 +448,7 @@ Outer sep values [V]:
 Defaults: cells `ixs=ex`, `iys=0.85ex`. Labels `ixs=iys=0.5ex`. Matrix `0`. All use the ambient `ex`,
 also for a label with `font=\tiny`.
 
-Anchors, local coordinates [C lines 309-366, V]:
+Anchors, local coordinates:
 
 | Anchor | rectangle | asymmetrical rectangle |
 |---|---|---|
@@ -506,7 +458,7 @@ Anchors, local coordinates [C lines 309-366, V]:
 | `north`, `south` | (cx, NE.y), (cx, SW.y) | same |
 | `north east`, `north west`, `south east`, `south west` | corners | same |
 | `base`, `base west`, `base east` | (cx, 0), (SW.x, 0), (NE.x, 0) | same |
-| `mid`, `mid west`, `mid east` | (cx, .5ex), (SW.x, .5ex), (NE.x, .5ex) | same |
+| `mid`, `mid west`, `mid east` | (cx,.5ex), (SW.x,.5ex), (NE.x,.5ex) | same |
 | `text` | (0, 0) | same |
 | number `a` | `border(polar(trunc(a), 1pt))` | same, asymmetrical border |
 
@@ -521,7 +473,7 @@ border(node, P):                     // P in the node's frame; result same frame
   if |v| < 0.02pt: return c          // pgf warns
   hw = (NE.x - SW.x)/2
   if asymmetrical:
-      hh = (v.y > 0) ? NE.y - ax : ax - SW.y
+      hh = (v.y > 0) ? NE.y - ax: ax - SW.y
   else:
       hh = (NE.y - SW.y)/2
   if |v.x|*hh >= |v.y|*hw:  return c + (sign(v.x)*hw, v.y*hw/|v.x|)
@@ -529,10 +481,10 @@ border(node, P):                     // P in the node's frame; result same frame
 ```
 
 So a cell's border is the rectangle *with outer sep*, but the ray starts on the math axis: horizontal
-arrows sit at the axis, not at the geometric centre. [V all tests]
+arrows sit at the axis, not at the geometric centre.
 
 pgf's own arithmetic uses limited precision (`8192pt/count` reciprocals). Exact arithmetic deviates
-by under 0.004 bp. [V]
+by under 0.004 bp.
 
 ---
 
@@ -566,7 +518,7 @@ for each row r, for each cell c (in order):
 at the end of row r < n:
     y = rowsep_opt + extras from "\\[...]"
     rowfixed[r] = last of between origins/borders
-    rowmin[r] = rowfixed[r] ? -y : rowmin[r] - y
+    rowmin[r] = rowfixed[r] ? -y: rowmin[r] - y
 
 Y[n] = 0;   Y[r-1] = Y[r] + rowmax[r] - rowmin[r-1]
 X[1] = -colmin[1];   X[c+1] = X[c] + colmax[c] - colmin[c+1]
@@ -581,7 +533,7 @@ together and whose `\vbox` is as high as the rows and the separations together, 
 `column sep` or `row sep` larger than the cells makes negative; `vpack` starts its width at 0 and `hpack` its
 height and depth (tex.web sections 649, 668). The cells' own places are those of the sums.
 
-`between origins` semantics [V test 02]:
+`between origins` semantics:
 
 - Distance between origins is exactly `y`.
 - Later rows' heights are dropped, so the matrix top is only the first row's height.
@@ -591,11 +543,11 @@ Matrix node: rectangle with inner sep `m` (0, or `-0.3em` if cramped), outer sep
 `center` at the picture origin. With `W' = max(Wm+2m,1pt)`, `H' = max(Hm+Dm+2m,1pt)`:
 
 ```
-picture position of cell origin (r,c) = ( X[c] - Wm/2 ,  Y[r] - (Hm-Dm)/2 )
+picture position of cell origin (r,c) = ( X[c] - Wm/2,  Y[r] - (Hm-Dm)/2 )
 matrix background rectangle           = [-W'/2, W'/2] x [-H'/2, H'/2]
 ```
 
-Check on `01-square.tex`: `Wm=57.64157`, `Hm=42.64586`, `Dm=3.65973`, offset (`-28.82079`, `-19.49306`). [V]
+Check on `01-square.tex`: `Wm=57.64157`, `Hm=42.64586`, `Dm=3.65973`, offset (`-28.82079`, `-19.49306`).
 
 Cell drawing order: row-major, before any arrow. Cell text box origin: cell origin minus `(w/2, 0)`.
 
@@ -608,19 +560,19 @@ Cell drawing order: row-major, before any arrow. Cell text box origin: cell orig
 `A`, `B` are start and end nodes; `a`, `b` optional anchors from `start anchor`, `end anchor`.
 
 ```
-pa = a ? anchor(A,a) : none
-pb = b ? anchor(B,b) : none
+pa = a ? anchor(A,a): none
+pb = b ? anchor(B,b): none
 E  = pb ?: border(B, pa ?: anchor(A,center))
 S  = pa ?: border(A, E)
 ```
 
-`S`, `E` are the "timer" points for labels. Later shortening and tips do not move labels. [V]
+`S`, `E` are the "timer" points for labels. Later shortening and tips do not move labels.
 
-Named label nodes used as ends are rectangles and follow the same rule. [V test 12, 21]
+Named label nodes used as ends are rectangles and follow the same rule.
 
 ### 8.2 Curves
 
-Common control length [V]:
+Common control length:
 
 ```
 dist(S,E):
@@ -634,12 +586,12 @@ dist(S,E):
 
 Defaults: looseness 1, min 0 pt, max 10000 pt.
 
-**Relative form** (`bend left=a`: out=a, in=180-a. `bend right=a`: out=-a, in=180+a. Default a=30, or the last `a` these options gave a bend: `bend right=20,bend left` bends by 20 [V test 33]):
+**Relative form** (`bend left=a`: out=a, in=180-a. `bend right=a`: out=-a, in=180+a. Default a=30, or the last `a` these options gave a bend: `bend right=20,bend left` bends by 20):
 
 ```
-A0 = a ? anchor(A,a) : anchor(A,center);    B0 = likewise
-S  = a or A is a coordinate ? A0 : border(A, A0 + rot(B0-A0, out))
-E  = b or B is a coordinate ? B0 : border(B, B0 + rot(A0-B0, 180+in))
+A0 = a ? anchor(A,a): anchor(A,center);    B0 = likewise
+S  = a or A is a coordinate ? A0: border(A, A0 + rot(B0-A0, out))
+E  = b or B is a coordinate ? B0: border(B, B0 + rot(A0-B0, 180+in))
 u  = unit(E-S);   (xa,xb) from dist(S,E)
 c1 = S + xa*rot(u, out);   c2 = E + xb*rot(u, in)
 ```
@@ -647,13 +599,13 @@ c1 = S + xa*rot(u, out);   c2 = E + xb*rot(u, in)
 **Absolute form** (`in=`, `out=`, `looseness` without bend; defaults out=45, in=135):
 
 ```
-A0 = a ? anchor(A,a) : anchor(A, trunc(out));    B0 = b ? anchor(B,b) : anchor(B, trunc(in))
+A0 = a ? anchor(A,a): anchor(A, trunc(out));    B0 = b ? anchor(B,b): anchor(B, trunc(in))
 (xa,xb) from dist(A0,B0)
 c1 = A0 + xa*polar(out);   c2 = B0 + xb*polar(in)
-S  = a ? A0 : border(A, c1);   E = b ? B0 : border(B, c2)
+S  = a ? A0: border(A, c1);   E = b ? B0: border(B, c2)
 ```
 
-Mixing: `in=`/`out=` after a `bend` keep the relative flag, so `[bend right,in=150]` is relative. [V test 11]
+Mixing: `in=`/`out=` after a `bend` keep the relative flag, so `[bend right,in=150]` is relative.
 
 **Loops**: `loop` means target = start, `looseness=8`, `min distance=5mm`, absolute form.
 
@@ -667,16 +619,16 @@ Mixing: `in=`/`out=` after a `bend` keep the relative flag, so `[bend right,in=1
 The `looseness=8` and `min distance=5mm` belong to `loop`'s `to path`, not to keys that a later key could change:
 any later key that switches to the plain curve (`looseness`, `distance`, `in`, `out`, `bend left`, ...) replaces
 that `to path` and takes them with it. `loop right,looseness=4` is a curve from the node to itself with looseness 4 and
-no minimum distance; `loop right,bend left` is a degenerate one; `looseness=4,loop right` is the plain `loop right`. [V test 31]
+no minimum distance; `loop right,bend left` is a degenerate one; `looseness=4,loop right` is the plain `loop right`.
 
 `loop`'s `to path` starts with `\let\tikztotarget=\tikztostart`, so the end is the start, anchor included: a `start anchor` holds at both ends and an `end anchor` goes unread, its `[...]` too. It runs on each pass over
-the `to path`, so it does the same after 8.3's dry path: the arrow goes from `a` back to `a`, and `b` counts only for the direction of a `shift left`. [V test 32]
+the `to path`, so it does the same after 8.3's dry path: the arrow goes from `a` back to `a`, and `b` counts only for the direction of a `shift left`.
 
 `every loop` is `{->,shorten >=1pt}` in TikZ, but it runs inside the `to` scope and has **no effect**
-on the arrow: tikz-cd tips and no shortening remain. [V test 11, including `hook,thick`]
+on the arrow: tikz-cd tips and no shortening remain.
 
 `loop right` also sets `/tikz/right`, overwritten by each label's `auto`. So labels use the normal
-auto logic. [V]
+auto logic.
 
 ### 8.3 Shifts and end transforms
 
@@ -696,7 +648,7 @@ n = unit(a-b)
 a += (r*n.y, -r*n.x);   b += (r*n.y, -r*n.x)
 ```
 
-Value of `r` [V test 10, 22]:
+Value of `r`:
 
 - A dimension as is: `shift left=1.15ex`.
 - A unitless number is multiplied by `0.56ex`: `shift left=2` gives 1.12ex.
@@ -704,16 +656,16 @@ Value of `r` [V test 10, 22]:
 - Default `shift left` is 0.56ex; `shift right` is `-1 * 0.56ex`.
 
 Finally the path is rebuilt with `a`, `b` as plain coordinates: a line `a--b`, or 8.2 with `A0=S=a`,
-`B0=E=b`. Since `xshift` also applies to the labels through their timer, labels move with the line. [V]
+`B0=E=b`. Since `xshift` also applies to the labels through their timer, labels move with the line.
 
-Shifted arrows do not re-intersect borders: both ends translate parallel to themselves. [V]
+Shifted arrows do not re-intersect borders: both ends translate parallel to themselves.
 
 ### 8.4 Precision
 
 `dist` above depends on the normalised vector of `E-S`, which `\pgfpointnormalised` takes from pgfmath's tables through the
 angle: `(nx,ny) = (cos, sin)` of `atan2`. A rounding residue in `dy` of 0.00002 pt gives `nx=0.99998`, which changes `c` by one and the
 control length by 0.4%, 0.031 bp in a control point. With those tables and TeX's arithmetic, as `pgfmath.rs` has them, it is the same
-number as in PGF. [V: corpus, section 1]
+number as in PGF.
 
 ### 8.5 `curve` of quiver.sty
 
@@ -726,14 +678,14 @@ control(f):
    P = (1-f)*A0 + f*B0                         // !f!
    R = B0 rotated by 270 about P
    Q = h a length ?  P + h*unit(R-P)           // !h!270:
-                  :  (1-h)*P + h*R
+:  (1-h)*P + h*R
 c1 = control(pos);    c2 = control(1-pos)
-S  = a ? A0 : border(A, c1);    E = b ? B0 : border(B, c2)
+S  = a ? A0: border(A, c1);    E = b ? B0: border(B, c2)
 ```
 
 It is a `to path`, so a later `bend left` or the like replaces it, and it replaces an earlier one. `shift left` and the rest
 of 8.3 apply as to a curve, with coordinates as the ends. The path's own first move stands next to the one before it,
-`x y m x y m`, unless a node's border took the place of that one: so with `start anchor` and with shifts. [V test 30]
+`x y m x y m`, unless a node's border took the place of that one: so with `start anchor` and with shifts.
 
 The library knows `curve` by its text, and that of `settings`: another style of that name is another style. Changing `/tikz/quiver/pos` or `height`
 for all arrows in a `\tikzset` declines; a `UserKeys` caller has to see that for itself.
@@ -751,7 +703,7 @@ dep(a,b,c) = a + b*L                         if I == 0
 
 `t = dep(0,1,1)` is the tip's own stroke width (equals `lw`, both cases). `line width` in the tip PDF
 is written only if it differs from `\pgflinewidth`, except for `Implies`, which always writes it. Its place among the
-tip's settings depends on the tip [V tests 03-06, 31, section 15]:
+tip's settings depends on the tip:
 
 | Tip | Operators in front of the path, `[w]` if written |
 |---|---|
@@ -763,7 +715,7 @@ tip's settings depends on the tip [V tests 03-06, 31, section 15]:
 
 ### 9.2 Definitions
 
-All are stroked, dash pattern reset to solid. `tip` and `back` are the extreme x; `line` is where the line stops. [V all]
+All are stroked, dash pattern reset to solid. `tip` and `back` are the extreme x; `line` is where the line stops.
 
 **`to` = `cm to` = `Computer Modern Rightarrow[length=+0pt 6.2]`**. cap round, join round.
 
@@ -830,7 +782,7 @@ the listed order:
 
 ```
 u = unit(P - R)              // outward; (0,1) if zero
-xa = n>0 ? tip_n + sep_n - line_n : 0
+xa = n>0 ? tip_n + sep_n - line_n: 0
 P' = P - (xa + s)*u          // new line end; curve control points are NOT moved
 cum = -( sum_i(tip_i + sep_i - back_i) + s )
 for each tip i:
@@ -843,20 +795,20 @@ for each tip i:
 So the tip's front edge touches `P` when `s=0`. With `s`, the tip moves back with the line.
 
 Start and end are handled the same way. For a start tip `u` points from second point to `S`, so a
-rightward arrow gets `-1 0 0 -1 x y cm`. Hook-at-start gets `-1 0 0 1 x y cm` (swap). [V literal, section 15]
+rightward arrow gets `-1 0 0 -1 x y cm`. Hook-at-start gets `-1 0 0 1 x y cm` (swap).
 
-Consequence: `hook` lies on the left side of the direction of travel; `hook'` on the right. [V]
+Consequence: `hook` lies on the left side of the direction of travel; `hook'` on the right.
 
 Bezier ends are shortened along the straight chord to the control point, not along the curve. There
-is no `bending` library in tikz-cd. [V]
+is no `bending` library in tikz-cd.
 
-### 9.4 Sizes at the default `lw = 0.39998 pt` [V]
+### 9.4 Sizes at the default `lw = 0.39998 pt`
 
 | Tip | Length of line stop from P | Key size |
 |---|---|---|
 | to | `lw` = 0.39998 | barb reach 6.2`lw` = 2.47988, width 5.19976 |
 | to reversed | 5.2`lw` = 2.07991 | |
-| bar | .75`lw` = 0.29999 | width 8.2`lw` = 3.27984 |
+| bar |.75`lw` = 0.29999 | width 8.2`lw` = 3.27984 |
 | hook | 3.6`lw` = 1.43993 | width 10.8`lw` = 4.31978 |
 | double to | `lw` | head spacing 3.6`lw` = 1.43993 |
 | implies at 10pt | 2.19561 (L=2.33747, I=1.53751) | |
@@ -864,14 +816,14 @@ is no `bending` library in tikz-cd. [V]
 ### 9.5 Plain TikZ tips
 
 `->`, `<-`, `<->` use `>`, which starts as `Computer Modern Rightarrow` with defaults, `len = dep(1.6pt, 2.2, 0)`. This
-is nearly identical at `lw≈0.4` but does not scale proportionally with `thick`. [V]
+is nearly identical at `lw≈0.4` but does not scale proportionally with `thick`.
 
 `>=` from a `\tikzset`, or in a diagram's options, or in `diagrams=`, reaches these and all of `arrow style=tikz`, and no other tip.
 `stealth` and `latex` are drawn here; another value, `>=to` among them, declines if an arrow would draw it. `stealth` and `latex` are of the old form of
-declaration [V test 29]:
+declaration:
 
 ```
-b = I>0 ? .6*L - .4*I : L;   a = .28pt + .3*b
+b = I>0 ?.6*L -.4*I: L;   a =.28pt +.3*b
 stealth: tip = 5a; back = -3a; line = 0
          M(5a,0) L(-3a,4a) L(0,0) L(-3a,-4a) f
 latex:   tip = 9a; back = -a;  line = 0
@@ -893,23 +845,23 @@ Literal `q..Q` bodies for other tips reached via `/tikz` (not model-compared, fr
 
 `\tikzcdset{arrow style=...}`:
 
-**Latin Modern** [V test 20]:
+**Latin Modern**:
 
-- `tikzcd bar` = `Bar[width=+0pt 12 .992,line cap=round]`.
+- `tikzcd bar` = `Bar[width=+0pt 12.992,line cap=round]`.
 - `tikzcd left hook` = `Hooks[width=+0pt 15,length=+0pt 4.2,arc=190,harpoon,line cap=round]`.
 - With `a=len-t/2`, `r=(W-t)/4`: ellipse centre `(0,r)`, radii `(a,r)`. Three Bezier arcs at parameter
   angles 100 to 10, 10 to -50, -50 to -90 (`k = 4/3*tan(d/4)`).
 - `tip = a+t/2`, `back = sin(190deg)*a - t/2`, `line = 0`.
 - Literal: `q [ ] 0.0 d 0 j 1 J -0.25601 2.76823 m 0.5459 2.90198 1.31062 2.39546 1.45201 1.63689 c 1.54344 1.14624 1.35118 0.64653 0.94772 0.32631 c 0.68224 0.11559 0.34659 0.0 0.0 0.0 c S Q`
 
-**tikz** [V test 20]:
+**tikz**:
 
 - `tikzcd to` = `>` (defaults of 9.5).
 - `tikzcd bar` = `Bar[width=+3pt 4 0.9]`, cap butt.
 - `tikzcd left hook` = `Hooks[harpoon]`, with `len=dep(.75pt,1.25,0)`, `W=4len-L`, cap butt, `back=0`.
 - `tikzcd double to` = two `>` with no sep.
 
-**math font** [C only]: the `Glyph` tip clips to `(0,-1ex)..(len,+1ex)` and typesets the font's own
+**math font**: the `Glyph` tip clips to `(0,-1ex)..(len,+1ex)` and typesets the font's own
 arrow glyph. `tikzcd to` = `Glyph[glyph math command=rightarrow]`, with `glyph length=0.9ex`,
 `glyph shorten=-0.1ex`, `glyph axis=axis_height`, `tip=len+shorten`. See lines 385-408 and 507-523.
 Needs the engine to typeset math into the tip. `double line` then uses
@@ -919,7 +871,7 @@ Needs the engine to typeset math into the tip. `double line` then uses
 
 ## 10. Stroke rendering
 
-### 10.1 Order inside one arrow [V]
+### 10.1 Order inside one arrow
 
 1. Halo, if `crossing over`.
 2. Outer stroke of the line.
@@ -944,15 +896,15 @@ L = lw + 0.45ex     I = 0.45ex - lw
 - Stroke the path at `L` in the stroke color, then at `I` in the background color. Both inherit the
   dash pattern.
 - Tips then use `L`, `I`.
-- If `I<=0`, no inner stroke. [C]
-- Label outer sep still uses `lw`. Dash coefficients use `lw` at key time (not `L`). [V tests 05, 15]
+- If `I<=0`, no inner stroke.
+- Label outer sep still uses `lw`. Dash coefficients use `lw` at key time (not `L`).
 - TikZ keeps one `\tikz@double@setup` and one inner colour, and each key writes them in the arrow's option order, `arrows=` first:
   `double line` (so `Rightarrow`, `equal`, `Mapsto` and the others marked `dbl` in 5.4) both, `double distance=<d>` the setup,
   `double=<c>` the colour, and a bare `double` neither, as it only turns double lines on. So `double,Rightarrow`,
   `Rightarrow,double` and `double distance=2pt,Rightarrow` are all the 0.45ex line of `Rightarrow`, `Rightarrow,double=red` has a
-  red inner stroke and `double=red,Rightarrow` one in the background color, and `Rightarrow,double distance=2pt` has `I = 2pt` and `L = 2lw+2pt`. [V test 36]
+  red inner stroke and `double=red,Rightarrow` one in the background color, and `Rightarrow,double distance=2pt` has `I = 2pt` and `L = 2lw+2pt`.
 
-At 10pt: `L=2.33747`, `I=1.53751`. [V] `equal` draws only the two strokes, up to the border.
+At 10pt: `L=2.33747`, `I=1.53751`. `equal` draws only the two strokes, up to the border.
 
 ### 10.3 Squiggly
 
@@ -961,10 +913,10 @@ post length=6lw, pre=lineto, pre length=6lw, <args>}`. The decoration runs befor
 
 `segment length` and `amplitude` are evaluated when the key runs, so with the line width at that point.
 `pre length` and `post length` are evaluated when the path is decorated, so with the final line width. `squiggly,thick` and
-`thick,squiggly` therefore differ. [V test 31]
+`thick,squiggly` therefore differ.
 
 With `D` the path length (arc length for a curve), `s = 9.25lw`, `amp = 1.9lw`, `p = 6lw` (`lw` as just said),
-`M = D - 2p`, `k = M >= s/2 ? floor(M/(s/2)) : 0`:
+`M = D - 2p`, `k = M >= s/2 ? floor(M/(s/2)): 0`:
 
 ```
 points along the path, as (arc position x, normal offset y) with +y to the left of travel:
@@ -979,23 +931,23 @@ l  (D, 0)    shortened by the end tip
 
 Each zigzag point is computed in the frame at `x0` (position and tangent there), then displaced by
 `(s/4, ±amp)` in that frame. Only the last segment and the first are shortened. Tips read their
-direction from those segments. [V test 05, 26: 0.0065 bp on a curve]
+direction from those segments.
 
 If `D < 8lw` the points are collinear and collapse in irregular ways, sometimes overshooting by less
-than `lw`. Draw a straight line. [V, approximate below this length]
+than `lw`. Draw a straight line.
 
 On a very short curve, or one nearly a straight line along an axis, such as `in=30,squiggly` from a node to itself or `d,looseness=0.1,squiggly`, PGF's walk along it asks for the angle of a vector whose one part is next to nothing, and
 `\pgfmathreciprocal@` of less than 0.00006 has no dimension: `Dimension too large`, any number of times, and other numbers from there on. The library declines such a diagram, and one whose search for a distance runs past time 1.25 on the curve,
-and that is real PGF's to draw. In the engine, where only the measured boxes show it, that starts the job again. [V test 33]
+and that is real PGF's to draw. In the engine, where only the measured boxes show it, that starts the job again.
 
 Oracle requires `\usetikzlibrary{decorations.pathmorphing}`, otherwise
-`You need to say \usetikzlibrary{decorations.pathmorphing} to use squiggly arrows`. [V]
+`You need to say \usetikzlibrary{decorations.pathmorphing} to use squiggly arrows`.
 
 ### 10.4 Crossing over
 
 A preaction stroke of the same path: color `background color`, width `crossing over clearance`,
 no tips, not double, butt cap. It uses user `shorten` but no tip shortening. Its width counts in the
-bbox. [V test 14]
+bbox.
 
 ### 10.5 Color operators
 
@@ -1003,7 +955,7 @@ A bare colour key goes through `\color`: `1 0 0 rg 1 0 0 RG`, fill first, and a 
 stack is popped, and a pop writes what is then on top, so `0 g 0 G` stands before the arrow's closing `Q`. `color=<c>` is `\pgfsetcolor`:
 `1 0 0 RG 1 0 0 rg`, stroke first, no pop. `draw=<c>` is `0 1 0 RG`, and each tip of the arrow then has `q 0 1 0 rg` in front of its
 `cm`, unless a later colour key made stroke and fill the same. `text=<c>` writes nothing among the options. Color models follow xcolor
-(`cyan` gives `1 0 0 0 K`, `yellow` is CMYK, `red!50!blue` gives `.5 0 .5`). [V tests 15, 28]
+(`cyan` gives `1 0 0 0 K`, `yellow` is CMYK, `red!50!blue` gives `.5 0.5`).
 
 A node runs its colour options twice: in its `\pgfscope`, and in a scope around its path, which holds a label's fill and a cell's border:
 
@@ -1014,15 +966,15 @@ cell `|[red]|`:       q q  c c  q c c  <pop>  Q  <box>  <pop>  Q Q
 cell `|[draw]|`:      q q  x y w h re S  q cm q 0 G 0 g <text> Q Q  Q Q
 ```
 
-Around a box stands `q a b c d 0.0 0.0 cm q c1 RG c2 rg <text> Q Q`, with the colour of the node: pgf's `\pgfsetcolor{.}`. [V tests 26, 28]
+Around a box stands `q a b c d 0.0 0.0 cm q c1 RG c2 rg <text> Q Q`, with the colour of the node: pgf's `\pgfsetcolor{.}`.
 
 So what is filled or stroked has the colour that the keys left, in their order: a colour key after `fill=<c>` or `description` fills
 a label's box in that colour, as `"f"{fill=yellow,red}` and `labels={fill=yellow}` with `"f"{red}` have a red one, and a colour key
 after `draw=<c>` strokes a cell's border and an arrow's line, with `every cell`'s keys before the cell's own: `|[draw=blue,red]|`
 and `[cells={draw=red}]` with `|[draw]|` have a red border, `draw=red,blue` a blue line. The SVG takes these colours from the same
-list of options as the PDF. [V test 40]
+list of options as the PDF.
 
-`\usepackage{tikz-cd}` must make xcolor available, since pgf loads it. [C]
+`\usepackage{tikz-cd}` must make xcolor available, since pgf loads it.
 
 ---
 
@@ -1034,58 +986,58 @@ line:   P = S + t*(E-S);          T = unit(E-S)
 curve:  P = bezier(t);            T = unit(e - d), d and e being the two points of de Casteljau's last step
 ```
 
-`S`, `E` here are the unshortened, shifted end points. [V]
+`S`, `E` here are the unshortened, shifted end points.
 
-Auto anchor, on the unit vector `(x,y)`; `(x,y)=(1,0)` if the label is sloped [V test 08, 07]:
+Auto anchor, on the unit vector `(x,y)`; `(x,y)=(1,0)` if the label is sloped:
 
-| | y > .05 | \|y\| <= .05 | y < -.05 |
+| | y >.05 | \|y\| <=.05 | y < -.05 |
 |---|---|---|---|
-| left (default), x > .05 | south east | south | south west |
+| left (default), x >.05 | south east | south | south west |
 | left, x < -.05 | north east | north | north west |
-| swap, x > .05 | north west | north | north east |
+| swap, x >.05 | north west | north | north east |
 | swap, x < -.05 | south west | south | south east |
 
-For `|x| <= .05`: left gives `east` if `y>0`, else `west`. Swap gives `west` if `y>0`, else `east`.
+For `|x| <=.05`: left gives `east` if `y>0`, else `west`. Swap gives `west` if `y>0`, else `east`.
 
 Transform:
 
 ```
 R = identity, or if sloped rotation by T (flip T if T.x < 0 unless allow upside down)
-then node keys (xshift, yshift, rotate, ...) in key order, so xshift acts in the rotated frame [V test 15]
+then node keys (xshift, yshift, rotate, ...) in key order, so xshift acts in the rotated frame
 text box origin O = P + R*(shift) - R*anchor_point
 ```
 
 The rectangle for the fill and bbox runs from `SW+outer` to `NE-outer`, transformed by `R`.
 
 Check: `f` on `01-square.tex`: `P=(-0.32031,15.15976)`, anchor south, `O=(-2.6623,18.8738)` pt,
-which is PDF `-2.652 18.803`. [V]
+which is PDF `-2.652 18.803`.
 
 `phantom`, `description`, `anchor=center` use the rectangle centre; `marking` uses the axis point.
 Therefore a `\square` in a `phantom` arrow sits with its bbox centre at the midpoint of the
-border-to-border chord. [V test 09, 22]
+border-to-border chord.
 
 ---
 
 ## 12. Picture box and baseline
 
-Start with empty bbox. Add [V]:
+Start with empty bbox. Add:
 
 - Matrix rectangle (section 7).
 - Each arrow:
   - dry path points if any (8.3);
   - `S,c1,c2,E` of the real path (control points count, and `E`/`S` before shortening);
-  - decorated points [V: corpus];
+  - decorated points;
   - if stroked, and without `transform canvas`, widen the path's bbox by half the stroke width (outer `L` for double, halo width if halo);
   - without `transform canvas`, every tip hull point under its CTM.
 - Each label: the 4 corners of its background rectangle (no outer sep). If drawn, widen by half the line width.
 
 Under `transform canvas` the points and labels above count where they would be without it. With `overlay` on the arrow nothing of it and
-its labels counts, and with `overlay` on a label nothing of that label. [V test 28, corpus]
+its labels counts, and with `overlay` on a label nothing of that label.
 
 Cell rectangles do **not** count: each cell picture interrupts the bounding box. With `cramped` the
-bbox is therefore smaller than the union of the cell rectangles. [V test 16]
+bbox is therefore smaller than the union of the cell rectangles.
 
-Baseline value `base` [V test 17]:
+Baseline value `base`:
 
 | Setting | `base` |
 |---|---|
@@ -1104,14 +1056,14 @@ Output box:
 width  = maxx - minx
 height = maxy - base
 depth  = base - miny
-origin of picture coordinates at ( -minx , -base ) from the box reference point
+origin of picture coordinates at ( -minx, -base ) from the box reference point
 ```
 
-Check: `BOX 57.17142pt, 25.88748pt, 23.15279pt` and `56.80893pt, 13.22772pt, 3.65973pt` from `\setbox`. [V test 17]
+Check: `BOX 57.17142pt, 25.88748pt, 23.15279pt` and `56.80893pt, 13.22772pt, 3.65973pt` from `\setbox`.
 
 - In text, the box starts a paragraph (`\leavevmode`). In math, it is an Ord atom. So
-  `\[ \begin{tikzcd}...\end{tikzcd} \]` is centred on the baseline by box dimensions, not on the axis. [C, V test 17]
-- Inside amsmath `align` the body runs twice, so typesetting must have no side effects. [V test 27]
+  `\[ \begin{tikzcd}...\end{tikzcd} \]` is centred on the baseline by box dimensions, not on the axis.
+- Inside amsmath `align` the body runs twice, so typesetting must have no side effects.
 
 ---
 
@@ -1139,9 +1091,9 @@ Q n Q
 1 0 0 1 -Ox -Oy cm
 ```
 
-- The arrow's options come in key order (`every arrow` first): `<w> w`, dash, colours, `gs`, `cm` of `transform canvas`, `J`, `j`. [V]
-- A colour by itself is `\color`: it goes on `\pdfcolorstack`, as one literal `r g b rg r g b RG`, and comes off as its group ends, when what is then on top is written. A node with a text colour, by `text=`, a colour by itself or `color=`, has that `\color` once more around its text inside its box, after the `RG rg` of `\pgfsetcolor`: so a `\textcolor` in the text comes back to the node's colour, and that to what is around it. A sink that moves TeX itself gets these as `color_push`, `color_pop` and `box_color`, and the stack is pdfTeX's. [V test 15, native r7-colorstack]
-- `every cell` runs in the cell's first scope, once, and a cell's own keys and those of `nodes=` around its node, twice: `q <every cell> q <own> q <own> ... Q ... Q Q`, and a colour of `every cell` comes off after the last `Q`. [V native r7-cells]
+- The arrow's options come in key order (`every arrow` first): `<w> w`, dash, colours, `gs`, `cm` of `transform canvas`, `J`, `j`.
+- A colour by itself is `\color`: it goes on `\pdfcolorstack`, as one literal `r g b rg r g b RG`, and comes off as its group ends, when what is then on top is written. A node with a text colour, by `text=`, a colour by itself or `color=`, has that `\color` once more around its text inside its box, after the `RG rg` of `\pgfsetcolor`: so a `\textcolor` in the text comes back to the node's colour, and that to what is around it. A sink that moves TeX itself gets these as `color_push`, `color_pop` and `box_color`, and the stack is pdfTeX's.
+- `every cell` runs in the cell's first scope, once, and a cell's own keys and those of `nodes=` around its node, twice: `q <every cell> q <own> q <own> ... Q ... Q Q`, and a colour of `every cell` comes off after the last `Q`.
 - With double: `q L w <path> S q I w 1 G <path> S Q <tips> Q`.
 - Dash: `[ a b ] 0.0 d` in the arrow scope, reset by the tip.
 - A shifted arrow has `q Q` for each of its coordinate nodes (2, and 2 per `shift left`) in front of the arrow's own scope.
@@ -1179,7 +1131,7 @@ not from the matrix.
 ## 15. Literal operators per style
 
 Canonical diagram: `\begin{tikzcd} A \arrow[r,<style>] & B \end{tikzcd}` in article 10pt (1 row, `column sep=normal`
-unless noted). Coordinates relative to the picture origin, `rt=0.39998pt`. Taken verbatim from the PDF of tests 03-06. [V]
+unless noted). Coordinates relative to the picture origin, `rt=0.39998pt`. Taken verbatim from the PDF of tests 03-06.
 
 Abbreviations for the `q..S Q` bodies:
 
@@ -1319,7 +1271,7 @@ pdflatex -interaction=nonstopmode -output-directory=<scratch> tests/cd/NN.tex
 qpdf --qdf --object-streams=disable <scratch>/NN.pdf out.pdf
 ```
 
-Only `23-unknown-keys.tex` has errors, on purpose (11). All others compile with 0 errors. [V]
+Only `23-unknown-keys.tex` has errors, on purpose (11). All others compile with 0 errors.
 
 Per diagram, against the library, with real PGF's boxes: `python3 -I tests/corpus/cd/compare_library.py file --tool <libcheck> tests/cd/NN.tex [--diff N]`.
 
@@ -1344,8 +1296,6 @@ Per diagram, against the library, with real PGF's boxes: `python3 -I tests/corpu
 | `18-font-size` | Size and family dependence |
 | `19-old-syntax` | `\arrow{r}{f}`, `\rar` etc., positional labels |
 | `20-arrow-styles` | Latin Modern, tikz, math font |
-| 21 (private, gitignored) | Verbatim from thesis lines 159, 923, 1181, 1768, 1861 with its preamble |
-| 22 (private, gitignored) | Verbatim from LMB lines 332, 483, 1142, 1965 with its preamble |
 | `23-unknown-keys` | `Rrightarrow`, `tail reversed`, out-of-range targets, arrows to empty cells, cd key in a `\tikzset` style, bare `&` in `align` |
 | `25-label-keys` | above/below/left/right, anchor, label shifts, rotate, `"a=b"`, braces |
 | `26-cells` | Empty cells, `\|[..]\|`, text height, nested matrix, self-arrow, short squiggly, tall cells |
@@ -1368,21 +1318,19 @@ Per diagram, against the library, with real PGF's boxes: `python3 -I tests/corpu
 ## 17. Behaviour not determined, or limits of this spec
 
 1. **`arrow style=math font`**: read from code only, tested for compilation (needs amssymb for
-   `\twoheadrightarrow`). The geometry of `Glyph` is not model-checked. [C]
+   `\twoheadrightarrow`). The geometry of `Glyph` is not model-checked.
 2. **Exact TeX arithmetic**: the spec is in reals, and so is `tests/cd/model/model.py`, which gets to 0.031 bp. pgf's rounding (pgfmath sin/cos,
    `\pgf@sys@tonumber`, the ±1 in `dist`) is what the rest was. `crates/commute/src/pgfmath.rs` has it, which is how the library reaches the
    box to the scaled point and pgf's operators token for token (section 1).
 3. **Squiggly arrows shorter than `8lw` (3.2 pt)**: only approximately modelled; pgf emits collinear points in
    odd order. The drawing is a short stub with a tip either way.
 4. **Very thin squiggly lines**: pgf treats `remaining < 1pt` specially when `post length` is under 1 pt
-   (`lw < 0.167 pt`). Not tested. [C]
+   (`lw < 0.167 pt`). Not tested.
 5. **`transform shape` with `scale`** moved and scaled only labels in the one test, and was not modelled. `scale` on the diagram: see 5.3.
 6. **Not tested**: `relative`, `controls`, `in control`, `out control`, `transform nodes` directly,
    `execute before arrows`, `every cell` shape changes, `align`/`text width` in cells or labels, `outer sep` in cells.
 7. **Generic TikZ inside the environment** (`\draw` or `\node` in `execute before arrows`, custom shapes, `pin`,
-   `label=`, custom tips `tikzcd to/.tip=...`, `remember picture`) is outside this spec. Recommended [I]:
-   detect any key or command outside sections 3 and 5 and fall back to the real package.
-   The engine does so: `\usepackage{tikz-cd}` always loads the real package, and a diagram the engine cannot prove equal runs it (DESIGN section 10).
+   `label=`, custom tips `tikzcd to/.tip=...`, `remember picture`) is outside this spec: `\usepackage{tikz-cd}` always loads the real package, and any diagram outside the supported subset falls back to real PGF.
 8. **`opacity`** was seen in raw output only (`/pgf@CA0.5 gs /pgf@ca0.5 gs`). Its resource dictionary was not inspected.
-9. **`every node/.style` and `column N/.style` with an explicit `/tikz/` prefix** would take effect [C], but were
+9. **`every node/.style` and `column N/.style` with an explicit `/tikz/` prefix** would take effect, but were
     not tested. The unprefixed forms were verified to do nothing.

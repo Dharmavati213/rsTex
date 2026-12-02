@@ -13,7 +13,7 @@ fn tmp(name: &str) -> PathBuf {
     d
 }
 
-/// DESIGN.md section 12: the environment variable that puts the cache directory under some directory.
+/// The environment variable that puts the cache directory under a given directory.
 const CACHE_VAR: &str = if cfg!(windows) {
     "LOCALAPPDATA"
 } else if cfg!(target_os = "macos") {

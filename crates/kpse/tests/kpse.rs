@@ -387,7 +387,7 @@ fn case_folding_keeps_a_list_soon_after_a_change_if_the_stamp_is_fine_enough() {
     assert_eq!(k.dir_scans(), once + u64::from(!folds));
 }
 
-/// The requirement from the measurement in DESIGN.md section 1: a search that ls-R answers scans nothing.
+/// A search answered by `ls-R` must not scan the filesystem.
 #[test]
 fn a_search_ls_r_answers_opens_no_directory() {
     let f = fixture("noscan");

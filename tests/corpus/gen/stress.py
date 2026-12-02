@@ -168,5 +168,5 @@ def generate():
         entries.append(e)
     clean_category('stress', names)
     exclusions = [{'what': 'the capacity-* stress entries compare a limit from texmf.cnf, not a typesetting result',
-                   'why': 'Token lists are not in mem here, so main memory fills at another token, and a job that stops on the oracle can go on: DESIGN section 5, PORTING section 15. capacity-main-memory is identical all the same, as it stops at the same place in the input stack; capacity-hash differs by a count in its message and is on the known list; the others are limits documents can see, and they agree. They stay in the denominator and in every report.'}]
+                   'why': 'Token lists are not in mem here, so main memory fills differently than in linked-list WEB mem. capacity-main-memory is identical all the same, as it stops at the same place in the input stack; capacity-hash differs by a count in its message and is on the known list; the others are limits documents can see, and they agree. They stay in the denominator and in every report.'}]
     return entries, exclusions, {'stress': len(entries)}

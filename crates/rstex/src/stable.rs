@@ -1,4 +1,4 @@
-//! `--until-stable`: passes until the side files a pass reads stop changing, as latexmk has it, and no latexmk.  DESIGN.md section 7, "The driver".
+//! `--until-stable`: runs passes until read side files stop changing, matching `latexmk` convergence semantics.
 //!
 //! A pass is an ordinary run with the same options, the same files and the same checkpoint key.  The engine notes what it does with files outside the tree (`PassRecord` in
 //! `crates/engine/src/host.rs`), and at its very end, with everything on the disk, calls [`after_pass`].  That decides: exit, or this program again in place of this process.  So

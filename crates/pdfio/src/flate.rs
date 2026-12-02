@@ -1,12 +1,12 @@
 //! Deflate and inflate through `zlib-rs`, with the zlib wrapper that PDF's `/FlateDecode` means.
 use zlib_rs::{Deflate, DeflateFlush, Inflate, InflateFlush, Status};
 
-/// Content streams and object streams (DESIGN.md section 9).
+/// Deflate level for content streams and object streams.
 pub const LEVEL_CONTENT: i32 = 6;
 /// `FontFile` streams: eexec data is incompressible, so effort there is wasted.
 pub const LEVEL_FONTFILE: i32 = 1;
 
-/// The members of SyncTeX's file: a few times the speed of level 6, and what a viewer reads back comes to the same text.  DESIGN.md section 9.
+/// Deflate level for SyncTeX gzip members (faster than level 6, identical decompressed text).
 pub const LEVEL_SYNCTEX: i32 = 1;
 
 /// What a stream holds, which decides the effort spent on it.
@@ -19,7 +19,7 @@ pub enum Stream {
 }
 
 /// The zlib level for a stream under `\pdfcompresslevel`.  `None` means do not compress: at level 0
-/// WEB does not go through `write_zip` at all.  Any other value gives the level of DESIGN.md section 9:
+/// WEB does not go through `write_zip` at all.  Any other value maps to our deflate level:
 /// the document's choice between 1 and 9 is a size-for-time trade that rstex makes itself, and the
 /// compressed bytes are not comparable with the oracle's in any case.
 pub fn level_for(pdf_compress_level: i32, stream: Stream) -> Option<i32> {
@@ -463,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn levels_as_design_section_9() {
+    fn levels_by_stream_kind() {
         assert_eq!(level_for(0, Stream::Content), None);
         assert_eq!(level_for(0, Stream::FontFile), None);
         for l in 1..=9 {

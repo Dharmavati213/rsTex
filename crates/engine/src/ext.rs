@@ -274,7 +274,7 @@ impl Tex {
                 q = self.tail();
                 self.new_whatsit(PDF_DEST_NODE, PDF_DEST_NODE_SIZE);
                 // §1565 sets the rectangle for `fitr` alone, and `do_dest` §1637 reads it under a matrix for every type: on pdfTeX what the words last held.  Here that would be the
-                // words of the last node of this size that was freed (`Tex::free_node`), so the rectangle is empty, and the destination is where the node is.  docs/PORTING.md, section 15.
+                // words of the last node of this size that was freed (`Tex::free_node`), so the rectangle is empty, and the destination is where the node is.
                 let p = self.tail();
                 self.set_pdf_width(p, 0);
                 self.set_pdf_height(p, 0);
@@ -316,7 +316,7 @@ impl Tex {
                         }
                         self.set_pdf_dest_xyz_zoom(self.tail(), self.cur_val);
                     } else {
-                        // zoom 0 is a number here: docs/PORTING.md section 6.
+                        // zoom 0 is a valid number here, so PDF_ZOOM_NULL marks unset.
                         self.set_pdf_dest_xyz_zoom(self.tail(), PDF_ZOOM_NULL);
                     }
                 } else if self.scan_keyword(b"fitbh") {
@@ -966,7 +966,7 @@ impl Tex {
     }
 
     /// §1552.  Literal in `i32`, as on the official pdfTeX: what comes of this goes into `\wd` and the like, which cannot hold Arch's 64 bits, so
-    /// `x` and `y` past 2^31 wrap to "invalid image dimensions", and what `ext_xn_over_d` cannot hold is -2^31: docs/PORTING.md section 11.
+    /// `x` and `y` past 2^31 wrap to "invalid image dimensions", and what `ext_xn_over_d` cannot hold is -2^31.
     pub fn scale_image(&mut self, n: i32) {
         let image = self.obj_ximage_data(n);
         let e = self.ext_img(image);
@@ -1264,7 +1264,7 @@ impl Tex {
         r
     }
 
-    /// §1555.  `/` is real division, as the oracle's code has it.  A read of the clock: hard taint, DESIGN section 7.
+    /// §1555.  `/` is real division, as the oracle's code has it.  Reading the clock hard-taints checkpoints.
     pub fn get_microinterval(&mut self) -> i32 {
         self.host.world.mark_taint_because(Taint::Hard, "\\pdfelapsedtime was read");
         let (s, m) = self.host.world.clock();

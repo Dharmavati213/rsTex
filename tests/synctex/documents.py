@@ -11,7 +11,7 @@ For each document, in one directory that keeps its path, with the oracle's last-
   rstex    -synctex=1, the literal engine: the text must be the same byte for byte, the file made of more than one member if there is more than a page, and the PDF and log what a run with SyncTeX off gives
   queries  a table of positions made from the oracle's text: forward (`synctex view`) from the lines its records name, of the first files it names, and reverse (`synctex edit`) at
            the places of its records and between them.  The answers on rstex's file must be those on the oracle's, in every byte, and most must be real answers, or the test proves nothing.
-  path on  with --path-on, also the native diagram path as a user has it: on a document with diagrams the text differs inside them.  It is counted, and judged by the same queries, and fails nothing: DESIGN section 10.
+  path on  with --path-on, also the native diagram path as a user has it: on a document with diagrams the text differs inside them.  It is counted, and judged by the same queries, and is an expected difference.
 
 Only ids and numbers are printed.  Everything a run writes stays under target/, as a document's text is not for the repository.
 """

@@ -1,7 +1,7 @@
 //! §513-536 Part 28: conditional processing.
 //!
 //! A procedure includes every module reachable from it, wherever defined: `tools/web.py tangle NAME`.
-//! Macro texts and §1767's characters are not in `mem`: docs/PORTING.md, "Token lists".
+//! Macro texts and §1767's characters live in `toks`, not `mem`.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
 #![allow(non_snake_case, unused_mut, unused_imports, dead_code)]

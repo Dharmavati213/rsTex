@@ -450,8 +450,7 @@ impl Tex {
     /// A sum in an `i64`, as a decision takes it.  Until a word has wrapped, every word is what Arch's pdfTeX has, so the sum is its value, past 32 bits or not.
     /// After that the sum is true only modulo 2^32, and Arch's answer is out of reach: what can be had is the official pdfTeX's, whose sums wrap.  That is
     /// also Arch's where the true value is in range, as with `\hbox to 200pt{\box1}` and a `\wd1` of 32777pt, which is -32759pt in its word: Overfull by 32577pt on both.
-    /// docs/PORTING.md section 11.
-    #[inline(always)]
+        #[inline(always)]
     pub fn held(&self, x: i64) -> i64 {
         if self.v_pack.word_wrapped { x as i32 as i64 } else { x }
     }
@@ -459,7 +458,7 @@ impl Tex {
     /// §834 and §840 leave `hpack(cal_expand_ratio)` with the box's `glue_order`, `glue_sign` and `glue_set` never set, and a line whose `font_expand_ratio` then rounds to 0 stays that
     /// box: pdfTeX shows and ships it with what the words last held.  That is a matter of where `get_node` put the box, which is not pdfTeX's place here (`Tex::free_node`), and a node
     /// taken from the list of its size would have the glue of the last box freed.  So the fields say what the code that leaves them means, glue at its natural width: what pdfTeX has
-    /// too whenever the old words read as `normal`.  docs/PORTING.md, section 15.
+    /// too whenever the old words read as `normal`.
     #[inline]
     fn glue_left_unset(&mut self, r: i32) {
         self.set_glue_order(r, NORMAL);
@@ -468,7 +467,7 @@ impl Tex {
     }
 
     /// `x`, `w` and the font totals are `i64`, for Arch's 64-bit `scaled`, and go into the box's words as they wrap.  `h` and `d` only ever end in
-    /// a word, so they are the official pdfTeX's, comparisons and all: PORTING section 11.
+    /// a 32-bit word, matching official pdfTeX.
     #[inline]
     pub fn hpack(&mut self, p: i32, w: i32, m: i32) -> i32 {
         self.hpack_wide(p, w as i64, m)
@@ -935,7 +934,7 @@ impl Tex {
     /// §844
     ///
     /// `x`, `d` and `h` are `i64`, for Arch's 64-bit `scaled`, and go into the box's words as they wrap.  `w` only ever ends in a word, so it is the
-    /// official pdfTeX's, comparisons and all: PORTING section 11.
+    /// official pdfTeX's 32-bit wrapping.
     #[inline]
     pub fn vpackage(&mut self, p: i32, h: i32, m: i32, l: i32) -> i32 {
         self.vpackage_wide(p, h as i64, m, l)
@@ -1653,7 +1652,7 @@ mod tests {
         assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
     }
 
-    /// PORTING section 11: past 2^31 the totals stay exact and the stored dimension wraps.
+    /// Past 2^31 the totals stay exact in `i64` and the stored dimension wraps.
     #[test]
     fn past_two_to_the_31_the_totals_are_exact_and_the_words_wrap() {
         let big = MAX_DIMEN;
@@ -1777,7 +1776,7 @@ mod tests {
         Tex::dealloc(t);
     }
 
-    /// section 823 new_margin_kern, the one-word cell of section 16, and char_pw's two sides.
+    /// §823 new_margin_kern, one-word avail cell in mem, and char_pw's two sides.
     #[test]
     fn margin_kern_and_char_pw() {
         let t = pack_machine("-");

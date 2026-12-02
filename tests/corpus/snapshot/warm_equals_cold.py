@@ -24,7 +24,7 @@ for those that are not private.  Everything is written under target/.
 tests/corpus/run.py asks for the literal engine, so all that is with the native diagram path off.  --path-on takes it back on, as a user has it: the five runs must still be equal, and say the same of
 every diagram, but nothing is judged against the oracle: tests/corpus/cd/compare_native.py documents does that.  It fails if no diagram at all took the path, which would prove nothing.
 
---keep-pdf judges the output cache of DESIGN section 9 as well, which a run can only use with the last PDF in its place.  So 3 and 5 start from the PDF that 2 and 4 left, with only the side files put
+--keep-pdf also exercises the output stream cache, which a run can only use with the last PDF in its place.  So 3 and 5 start from the PDF that 2 and 4 left, with only the side files put
 back, as between two runs of a document.  They must still equal 1, and every stream of 3 and 5 must come from the old file, by the trace, or the document fails: with nothing changed, a stream
 it could not find is a stream the index lost.  It fails too if no stream at all was found, which would prove nothing.
 

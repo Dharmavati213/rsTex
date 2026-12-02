@@ -25,7 +25,7 @@ How a document is sampled.  `--source both` runs it N times under each of two sa
                 Each signal lands some instructions after what caused it, and a miss may be charged to the next load's function: good at this level, not at the level of lines.
 
 --warm profiles a run restored from a preamble checkpoint: one directory that keeps its path, with the side files put back before each run, and a first run to write it.
---keep-pdf, with --warm, leaves each run the PDF the last one left, so that the output cache of DESIGN.md section 9 is at work as well.
+--keep-pdf, with --warm, leaves the previous PDF in place so the output stream cache is exercised as well.
 
 Tables.  A sample's address goes through `addr2line -i`, which gives the chain of inlined calls down to the innermost.  `by function` charges the sample
 to the innermost frame that is ported or crate code, looking through the accessors of access.rs and raw.rs and the standard library, because

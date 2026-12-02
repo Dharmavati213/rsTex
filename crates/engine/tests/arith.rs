@@ -521,7 +521,7 @@ fn long_runs_of_random_numbers_against_the_oracle() {
 
 /// Where §107's `u` reaches 2^31 on its arith_error path, Arch's holds it and the port wraps, as the official pdfTeX's sum does, and
 /// `mu_mult` uses the value.  With `\fontdimen6=-294912sp` and a `\muskip` of 2^31-2, which only `\advance` can make, the `\mskip` has width
-/// 1073741823 on Arch's.  It belongs with "Values at or above 2^31" in docs/PORTING.md.
+/// 1073741823 on Arch's 64-bit `integer`.
 #[test]
 fn u_of_xn_over_d_wraps_in_mu_mult() {
     let t = machine();

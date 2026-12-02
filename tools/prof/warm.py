@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""warm.py: what the preamble checkpoint of DESIGN.md section 7 is worth, and what it costs.
+"""warm.py: measures preamble checkpoint cost and savings.
 
     warm.py --engine PATH [--base PATH] [--docs hello,ladder,main,LMB,summary,SGA1-VI,sga3] [-n 3] [--counters 3] [--no-commute] [--policy] [--json FILE]
 
@@ -7,7 +7,7 @@ Each document compiles the way bench.py does, in one directory that keeps its pa
 
     cold     RSTEX_NO_SNAPSHOT=1: no checkpoint looked for, none written
     write    an empty cache directory and RSTEX_CHECKPOINT_POLICY=always: a run that writes one
-    warm     the cache that run left, once a run has left its seal: a restore, proved by RSTEX_CHECKPOINT_TRACE.  No PDF is there, so the output cache of DESIGN.md section 9 finds nothing
+    warm     the cache that run left, once a run has left its seal: a restore, proved by RSTEX_CHECKPOINT_TRACE.  No PDF is there, so the output cache finds nothing
     hits     the same with the last PDF in its place, as between two runs of a document: all of its streams come from there
     last     a chain of page records written with that PDF in place, and a run from its last record that finds what comes after it there: what a save costs near the end of a document, the floor.  A document with no record has none
 

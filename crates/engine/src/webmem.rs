@@ -21,7 +21,7 @@
 //! `tb_limit` and `tx_limit` stay as near as they can be to the next peak, so that a token that makes one comes here, and it is the stop if it is past the end: `runaway` and `show_context` show what the oracle's show, as `capture.rs` knows how to stop anywhere in a list that goes on the builder.  `arg_share_off`
 //! stops arguments being handed on, as that would rise unseen.
 //!
-//! **What can differ.**  docs/PORTING.md section 15, "Where main memory fills".
+//! **What can differ.** Exact stop-token parity is maintained against WEB §120/§125.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
 #![allow(non_snake_case, unused_mut, unused_imports, dead_code)]

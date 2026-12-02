@@ -1,11 +1,11 @@
-//! The capture loops of DESIGN.md section 8: copy and skip loops that read the token heap directly when the input is a token list.
+//! Fast-path capture loops: copy and skip loops that read the token heap directly when the input is a token list.
 //!
 //! §379 does nothing to a token that these loops have to know about, except for what they do here: `loc` moves, and a brace moves
 //! `align_state`.  So they run where the literal loops of §418, §425, §500, §503, §520 and §1683 call `get_next` or `get_token`, and every
 //! token that needs more of `get_next`, or more of the caller, is left for the literal loop to read:
 //!
 //! - the end of a list reached with nothing else to do: §346 does what depends on the level, so they call `end_token_list` as §379 does;
-//! - the token 1, section 15's `\BAD.`, and `cs_token_flag` alone, which §405 can back up: `cur_tok` is 1 when it is read;
+//! - the token 1 (`\BAD.`) and `cs_token_flag` alone, which §405 can back up: `cur_tok` is 1 when it is read;
 //! - `out_param`, unless §381's level can be left out, below;
 //! - `\endtemplate`, `\endv`, the frozen `\relax`, `\endwrite` and the `\noexpand` mark, in one range of control sequences (`is_frozen`);
 //! - a control sequence with `eq_type` from `outer_call` up, when the sticky `any_user_outer` says one may exist: without it none is read;
@@ -29,7 +29,7 @@
 //! **An argument handed on whole.**  In `\\def\\a#1{\\b{#1}}` a loop would read the argument of `\\a` all through to copy it for `\\b`, though a loop has read it once already, and though nothing can write to a
 //! block once it is made.  So a block that a loop made here says on its header what that loop saw, `ARG_CLEAN` and `ARG_NOPAR`, and `{#n}` takes the same block with one more reference if that means the new loop would pass it all: no user `\\outer` then or now, as `any_user_outer`
 //! never goes back; no token that stops a loop, nor `\\par` for a macro that is not `\\long`.  What the read would have done is the end of §381's level, which is as above, and the two braces, which come to nothing.  The reference is the one thing that can tell: the end of a macro's
-//! level gives back with `arg_release`.  The token heap comes out with other addresses in it, which only a stale word in `mem` could show: docs/PORTING.md section 15.
+//! level gives back with `arg_release`.  The token heap comes out with other addresses in it, which only a stale word in `mem` could show.
 //!
 //! The feature `slow_capture` compiles the calls out, for differential testing: the literal code runs alone.  `RSTEX_NO_SHARE` leaves out only the handing on, by setting `any_user_outer`, with no test on the way here.
 #![forbid(unsafe_code)]
@@ -210,7 +210,7 @@ impl Tex {
     /// token that does not fit, with `loc` just past it and the argument it is in on the input stack, which `runaway` and `show_context` then show.  So what
     /// these loops read counts as on the builder, even what goes straight to the heap, and they stop in the same place.  Only an argument too long for
     /// an exact size class asks this, as a test on every argument costs what a macro call can least afford: a shorter one that goes straight to the
-    /// heap needs the builder for nothing, and the stop comes at the next token that does go there.  docs/PORTING.md section 15, "Where main memory fills".
+    /// heap needs the builder for nothing, and the stop comes at the next token that does go there (see `webmem.rs`).
     #[inline(always)]
     fn capture_room(&mut self, n: i32) -> bool {
         self.tb_ptr as i64 + n as i64 <= self.tb_limit as i64 || self.web_room(n)

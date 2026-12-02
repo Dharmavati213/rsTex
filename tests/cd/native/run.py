@@ -10,7 +10,7 @@ A case says in its first lines what must become of its diagrams, in order, as --
     %% expect-if-log TEXT: fallback native     this instead where the oracle's log holds TEXT, a version of a package the path says otherwise of, and then the lines of `reason` do not count
     %% reason 2: a substring of the reason for the second report
     %% oracle-errors-allowed                   the log's ! lines are compared, and the oracle is allowed some
-    %% by-nature: REGEX                        what matches in the log is what the path honestly changes: DESIGN section 10 lists it all
+    %% by-nature: REGEX                        what matches in the log is an expected native-path difference
     %% interaction: scrollmode                 instead of batchmode
     %% args: -halt-on-error                    more options, for the oracle and the engine
     %% file: .mine                             a side file to compare too, byte for byte
@@ -34,7 +34,7 @@ Then, per case:
   off       with --no-commute and with RSTEX_NO_COMMUTE=1 nothing is reported, and the PDF is the same with either, and with the path on
   fallback  if no diagram took the path, the log is the same bytes as with the path off, apart from the report's lines: a decline changes nothing
   warm      the same document restored from a checkpoint reports the same, and gives the same PDF as the run that wrote it
-  key       the same cache with the path off, by either switch, or with the report left out: not restored, and nothing reported.  DESIGN section 10 puts them in the key
+  key       the same cache with the path off, by either switch, or with the report left out: not restored, and nothing reported.  these options are included in the checkpoint key
 """
 import argparse
 import concurrent.futures as cf
@@ -303,7 +303,7 @@ def one(name, args):
                 fails.append('the log is not the same as with the path off: its length')
     # warm
     # The first run writes the checkpoint and the .aux; then one run from that checkpoint against one with an empty cache, from the same .aux.
-    # So that it writes at first sight, whatever the preamble read: everything that judges a checkpoint says that (DESIGN section 7).
+    # So that it writes at first sight, whatever the preamble read: checkpoint tests always force immediate writes.
     cache = os.path.join(root, 'cache')
     always = {'RSTEX_CHECKPOINT_POLICY': 'always'}
     traced = dict(always, RSTEX_CHECKPOINT_TRACE='1')

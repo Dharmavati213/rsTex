@@ -83,7 +83,7 @@ def tool(name):
 
 
 def cache_env(base):
-    """What puts the cache directory under `base`: DESIGN.md section 12 has a rule for each system, and only Linux reads XDG_CACHE_HOME."""
+    """Environment override that places the cache directory under `base` on each platform."""
     if WINDOWS:
         return {"LOCALAPPDATA": base}
     if MACOS:
@@ -92,7 +92,7 @@ def cache_env(base):
 
 
 def cache_dir(base):
-    """The directory that base gives, by DESIGN.md section 12's rule."""
+    """Platform cache directory path resolved under `base`."""
     if WINDOWS:
         return os.path.join(base, "rstex", "cache")
     if MACOS:

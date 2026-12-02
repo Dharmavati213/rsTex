@@ -1,4 +1,4 @@
-//! §311-318 Part 20: token lists; and the token heap of DESIGN.md section 5.
+//! §311-318 Part 20: token lists and contiguous `u32` token heap.
 //!
 //! Token lists do not live in `mem`.  They live in the contiguous `i32` heap `self.toks`, as
 //! blocks:
@@ -17,7 +17,7 @@
 //!   does store it: `\pdfprimitive\fi` or `\pdfprimitive\input`, where they make §405 run with
 //!   `cur_cs=0`.  It backs up `cs_token_flag+0`, whose reread reads `eqtb[0]`, so `Tex::alloc` sets
 //!   `equiv(0)=1`.  That token is then 1, which displays and acts as WEB's 0 does, `\BAD.` and cmd 0;
-//!   docs/PORTING.md section 15, "Known divergences".  `tb_push` checks this under `checked`.
+//!   `tb_push` checks this under `checked`.
 //! - The size class gives the capacity: exact classes up to 64 tokens, geometric above.  A block
 //!   occupies `capacity + 2` cells.  Per-class free lists; otherwise bump.  Only when the bump space has
 //!   run out are free blocks split and joined: [`Tex::tok_reclaim`].  No block in use ever moves.
@@ -26,7 +26,6 @@
 //! - `\csname`, `\ifcsname` and `scan_keyword` collect their tokens on a second stack `self.tx`, so
 //!   that the list on top of `tb` is always the one `runaway` must display.  See [`Tex::tx_mark`].
 //!
-//! docs/PORTING.md section "Token lists" translates every WEB idiom to this API.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
 #![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
@@ -305,7 +304,7 @@ impl Tex {
         assert!(p == top, "a block runs over the top of the heap: {} {}", p, top);
         if run != 0 {
             // As it is above the top of a heap that never came down.  A record holds the heap as far as it is live, so what was left here would be in a cold run and not in one resumed, and
-            // a block made here later, which writes as far as its terminator, would keep it: DESIGN section 7, page records.
+            // a block made here later, which writes as far as its terminator, would keep it across page records.
             self.toks.as_mut_slice()[run as usize..top as usize].fill(0);
             self.toks_top = run;
         }

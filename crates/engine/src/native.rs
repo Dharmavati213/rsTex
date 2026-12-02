@@ -1,4 +1,4 @@
-//! The native diagram path, DESIGN.md section 10: the engine takes over one `tikzcd` from real PGF when it can prove the result is
+//! Native `tikzcd` diagram fast path: takes over a diagram from real PGF when it can prove the result is
 //! the same, and otherwise nothing has happened and the macro runs.
 //!
 //! # How it is reached
@@ -4616,7 +4616,7 @@ impl Tex {
         self.cur_chr = 256;
     }
 
-    /// What a real diagram leaves behind in the registers: DESIGN.md section 10 says how that was established.
+    /// Registers and macros that a real `tikzcd` diagram leaves modified after its group.
     fn native_global_counts(&mut self) {
         self.native_global_add(N_SERIAL, 1);
         self.native_global_add(N_FIG_COUNT, 1);
@@ -5022,7 +5022,7 @@ impl Tex {
 
     /// For a page record, if it has changed since the last: which bodies the memos hold a reference to, and what `native_closure` has seen.  A memo is no part of the image and those references are, so a run resumed from a record needs
     /// them, or its next walk would take them again and its state would not be the writer's; and the closure's list says which of them are looked at again when they have moved, so it is the writer's too, in order.  What was found in those bodies
-    /// a resumed run finds again as it comes to them.  Letting all this go at each record, in the writer too, cost a walk after each, 10% of a writing run on the thesis.
+    /// a resumed run finds again as it comes to them (preserving them avoids re-walking macro closures after every page record).
     pub(crate) fn native_held(&mut self) -> Option<Vec<u8>> {
         let hv = &mut self.host.hv.native;
         if hv.held_changes == hv.held_written {

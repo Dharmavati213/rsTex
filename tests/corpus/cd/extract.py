@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-r"""Every tikzcd diagram the corpus has, one per page, for comparing the native path of DESIGN section 10 against real PGF.
+r"""Extracts every tikzcd diagram in the corpus, one per page, for comparing the native path against real PGF.
 
     python3 -I tests/corpus/cd/extract.py [--no-private]        # writes the documents and the manifests, prints what it found
     python3 -I tests/corpus/run.py prepare --manifest tests/corpus/manifests/cd.json -j 8

@@ -1,10 +1,9 @@
 //! §944-988 Part 37: alignment.
 //!
 //! The templates are token lists in `self.toks`, with a header or 0 in `u_part` and `v_part`; the
-//! rest of the alignment's lists are nodes in `mem`, as written.  docs/PORTING.md section 15,
-//! "Templates".
+//! rest of the alignment's lists are nodes in `mem`, as written.
 //!
-//! `fin_align`'s `t` is an `i64`, section 11's rule for a site not in its table: it accumulates
+//! `fin_align`'s `t` is an `i64`: it accumulates
 //! widths of columns and tabskips, which the oracle's 64-bit `integer` holds past 2^31.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]

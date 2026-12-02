@@ -60,8 +60,7 @@ impl Tex {
                 self.free_avail(p);
             } else {
                 'done: {
-                    // The commonest cases of the jump below, with no jump.  A list of mixed kinds is what a predictor cannot learn: on
-                    // SGA3 the jump is missed on 40% of the nodes, and these are 3/4 of what is not a character.  A glue node takes off a
+                    // Branchless fast path for the most common non-character nodes to avoid branch mispredictions on mixed node lists.  A glue node takes off a
                     // reference that is not the last, and any other node takes nothing off its own first word.
                     let t = self.ty(p);
                     let is_glue = t == GLUE_NODE;
@@ -240,7 +239,7 @@ impl Tex {
 
     /// §222
     pub fn copy_node_list(&mut self, p: i32) -> i32 {
-        // Nothing to copy, as with the leaders of every glue node and most boxes' lists: 70% of the calls on SGA3.  `h`
+        // Fast path for empty lists (common for glue leaders and empty boxes).  `h`
         // would come off `avail` and go back as it was.
         if p == NULL && self.avail != NULL {
             return NULL;
@@ -267,7 +266,7 @@ impl Tex {
                 self.mem[r] = self.mem[p];
                 self.mem[r + 1] = self.mem[p + 1];
                 // §224 and §1928: the last two words of a kern, math or penalty node go over whole, and a glue node's as `int`s, which leave `lh`
-                // as it was.  A line box whose glue fields were never set reads an old `lh` as its glue sign and order: PORTING section 15.
+                // as it was.  A line box whose glue fields were never set reads an old `lh` as its glue sign and order.
                 let old = pick(is_glue, r, p);
                 self.mem[r + 2] = Word::hh(self.mem[p + 2].rh(), self.mem[old + 2].lh());
                 self.mem[r + 3] = Word::hh(self.mem[p + 3].rh(), self.mem[old + 3].lh());

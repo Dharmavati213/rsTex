@@ -7,7 +7,7 @@
 #     tools/install-hooks.sh --no-private-sources   on one that never had them: only rules f, g and h run
 #
 # Both hooks fail closed. Hooks are still local: `git commit --no-verify` or `git push --no-verify` skips them, which
-# tools/install-gate.sh deals with. See docs/DESIGN.md, section 13.
+# tools/install-gate.sh deals with. See tools/privacy_guard.py.
 set -eu
 
 marker='rstex-privacy-guard'
@@ -41,7 +41,7 @@ mv "$store/privacy_guard.py.tmp" "$store/privacy_guard.py"
 if [ ! -e "$store/approved-binaries.txt" ]; then
   cat > "$store/approved-binaries.txt" <<'TEXT'
 # Binaries a person has looked at, one per line as printed by sha256sum: SHA256, two spaces, path from the root.
-# This file is outside every tree. See the header of tools/privacy-allowed-binaries.txt. Agents do not edit it.
+# This file is outside every tree. See the header of tools/privacy-allowed-binaries.txt.
 TEXT
 fi
 

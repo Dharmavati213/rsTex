@@ -263,7 +263,7 @@ pub(crate) fn parse_anchor(p: &Parser<'_>, s: Span) -> Option<Anchor> {
     })
 }
 
-/// Keys tikz-cd itself defines: a `.style` on one of them changes tikz-cd, which DESIGN section 10 sends to real PGF.
+/// Keys tikz-cd itself defines: a `.style` on one of them changes tikz-cd, which falls back to real PGF.
 pub(crate) fn is_builtin_key(k: &[u8]) -> bool {
     tip_style(k).is_some()
         || one_end(k).is_some()

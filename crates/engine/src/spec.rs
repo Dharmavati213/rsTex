@@ -1,4 +1,4 @@
-//! Pictures made ahead (DESIGN.md section 9): a PNG's `write_png` on another thread from `\pdfximage` on, taken at
+//! Parallel PNG encoding: runs `write_png` on a worker thread from `\pdfximage` and collects it at
 //! `write_image`.
 //!
 //! `write_png` is a function of the file's bytes, of `read_png_info`'s answer, of `PngParams`, and of where its slots

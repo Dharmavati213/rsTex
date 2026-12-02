@@ -1,6 +1,6 @@
 //! §274-289 Part 18: the hash table.
 //!
-//! Not literal: DESIGN section 4 and the notes on `hash.rs` in docs/PORTING.md.  `id_lookup` searches
+//! Open-addressed hash table (not literal WEB chaining).  `id_lookup` searches
 //! `hash_tab` by open addressing with linear probing.  An entry is `(hash32 << 32) | p`, 0 when empty;
 //! `p` is never 0.  There is no `next`.  A new control sequence takes the next `eqtb` location above
 //! `EQTB_SIZE`.  Nothing is ever deleted, and the table doubles at half full, rehashing from the
@@ -701,8 +701,7 @@ mod tests {
         Tex::dealloc(t);
     }
 
-    /// Not a gate: a rough figure, to compare with the 101 ns per lookup of the oracle in DESIGN section
-    /// 1, for 57k names.  20 M hits among 57k names in `buffer`, in a shuffled order.  This file may not
+    /// Micro-benchmark for hash lookups (20 M hits among 57k names in `buffer`, shuffled).  This file may not
     /// use std::time; whoever runs it times the process:
     /// `cargo test --release -p rstex-engine --lib --features timing -- --exact hash::tests::lookup_speed`.
     #[cfg(feature = "timing")]

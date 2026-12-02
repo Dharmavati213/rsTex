@@ -667,7 +667,7 @@ impl Tex {
         }
     }
 
-    /// §995 `total_demerits(p)`, in a whole word: section 11.
+    /// §995 `total_demerits(p)`, stored in a full 64-bit word.
     #[inline]
     fn linebreak_total_demerits(&self, p: i32) -> i64 {
         self.mem[p + 2].raw() as i64
@@ -677,7 +677,7 @@ impl Tex {
     fn linebreak_set_total_demerits(&mut self, p: i32, v: i64) {
         self.mem[p + 2] = Word::from_raw(v as u64);
     }
-    /// §1842 `active_short(p)`, in a whole word: section 11.
+    /// §1842 `active_short(p)`, stored in a full 64-bit word.
     #[inline]
     fn linebreak_active_short(&self, p: i32) -> i64 {
         self.mem[p + 3].raw() as i64
@@ -687,7 +687,7 @@ impl Tex {
     fn linebreak_set_active_short(&mut self, p: i32, v: i64) {
         self.mem[p + 3] = Word::from_raw(v as u64);
     }
-    /// §1842 `active_glue(p)`, in a whole word: section 11.
+    /// §1842 `active_glue(p)`, stored in a full 64-bit word.
     #[inline]
     fn linebreak_active_glue(&self, p: i32) -> i64 {
         self.mem[p + 4].raw() as i64
@@ -938,7 +938,7 @@ impl Tex {
     /// §822's `cal_margin_kern_var(p)`, with the avail node `cp`.  It says `left_pw` for the right margin's node too.
     fn linebreak_cal_margin_kern_var(&mut self, cp: i32, p: i32, stretch: &mut i32, shrink: &mut i32) {
         // With no protrusion for the character in its font or either expansion, all this adds 0, and if do_subst_font
-        // already knows those two it makes no font either.  That is 6 of 7 calls on SGA3.  last_leftmost_char, which
+        // already knows those two it makes no font either.  last_leftmost_char, which
         // left_pw would set, is set again before it is next read.
         let f = self.font(p);
         let c = self.character(p);
@@ -1771,7 +1771,7 @@ impl Tex {
 
             // §1067
             if cur_line + 1 != self.best_line {
-                // pen is an i64 local: four penalties of 2^31-1 add up on the oracle, section 11
+                // pen is an i64 local: four penalties of 2^31-1 can sum past i32 range on 64-bit pdfTeX
                 let mut pen: i32;
                 q = self.inter_line_penalties_ptr();
                 if q != NULL {

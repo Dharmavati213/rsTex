@@ -4,7 +4,7 @@
     bench.py --engine NAME=PATH[,no-commute] [--engine NAME=PATH]... [--docs baseline] [-n 11] [--budget S] [--counters 3]
              [--cpu K] [--max-load L] [--load-patience S] [--no-oracle] [--format-build N] [--floors] [--json FILE]
 
---docs takes names, sets and manifest ids, separated by commas; tools/prof/proflib.py has them.  An engine runs with the native diagram path of DESIGN.md section 10 unless its PATH ends in `,no-commute`.
+--docs takes names, sets and manifest ids, separated by commas; tools/prof/proflib.py has them.  An engine runs with the native diagram path enabled unless its PATH ends in `,no-commute`.
 
 A document compiles once per run in a fresh directory under target/ with the oracle's last-pass side files in place, which is what tests/corpus/run.py bench calls
 last pass.  Each run of each engine is timed by the plain spawn, in turn, so a warming cache favours neither.  --counters runs follow, under user-mode hardware
@@ -12,7 +12,7 @@ counters taken from outside the process, so a shipped build and pdflatex have in
 wall clock does, and user+sys less so, but not by nothing: a busy sibling hyperthread and a shared cache slow a program down whatever the clock says.
 
 Formats: an engine gets its own, built once per binary by tests/integration/run.py's FORMAT_RECIPES; the oracle uses the installed ones.  The environment is
-run.py's entry_env, so SOURCE_DATE_EPOCH and the rest are the same for all.  --format-build N also times N builds of pdflatex.fmt, the target of DESIGN.md section 2.
+run.py's entry_env, so SOURCE_DATE_EPOCH and the rest are the same for all.  --format-build N also times N builds of pdflatex.fmt.
 An engine's tree cache stays between its runs and a first run fills it: --floors shows that first-run cost on an empty one.
 
 Why not tests/corpus/run.py bench: it is the right tool for a speed-up over the corpus, with its check that a timed engine's answers were verified.  It keeps the
@@ -103,7 +103,7 @@ def print_doc(rec, base_label):
 
 
 def format_builds(engines, n):
-    print(f'\nformat build, pdflatex.fmt, {n} runs (DESIGN.md section 2: pdflatex 5.0 s, target under 2.5 s):')
+    print(f'\nformat build, pdflatex.fmt, {n} runs:')
     out = {}
     for e in engines:
         runs = []

@@ -3,7 +3,7 @@
 //! With `platform/`, the only engine code allowed `unsafe`; all others are `#![forbid(unsafe_code)]`.  The SSE2 loop that
 //! decrypts Type 1 fonts is here too, for `rstex_fontfile`, which forbids it: [`eexec_decrypt`].
 //! The formal unsoundness of safe accessors over unchecked indexing is an accepted, documented
-//! trade (DESIGN.md section 4): `--features checked` turns every index into a bounds check, and
+//! trade-off: `--features checked` turns every index into a bounds check, and
 //! TRIP runs on such a build.  OS calls live in `platform/`, not here.
 //!
 //! # Word layout, and the overlap audit
@@ -51,10 +51,10 @@
 //!   any case.  So `glue_sign(r)`, `glue_order(r)` and `glue_set(r)` are whatever the word held, as they are on the oracle.
 //!   `lh` left there by a node that went before reads as `b0`=0, normal, and so does the oracle's, and that is why `b0` is
 //!   the high half of `lh`.  What can differ: an old `sc` shows in `glue_set` here and not there, an old `null` is 0
-//!   here and negative there, and an old pointer has another value.  PORTING section 15, "Known divergences".
+//!   here and negative there, and an old pointer has another value.
 //!
 //! - `do_dest` §1637 reads what is left too, under a matrix: `set_rect_dimens` takes `pdf_width`, `pdf_height` and `pdf_depth` of a
-//!   destination, and only `fitr` has set them.  PORTING section 15, "Known divergences".
+//!   destination, and only `fitr` has set them.
 //!
 //! Conclusion: apart from those two, no WEB or change-file code depends on an overlap this layout changes.
 
@@ -85,8 +85,7 @@ pub const fn is_module_vars(name: &str) -> bool {
 
 /// Declares a `#[repr(C)]` struct whose fields are all [`Pod`], and implements `Pod` for it.
 ///
-/// A module's own state is declared this way in the module's file (see docs/PORTING.md, "Adding a
-/// global"):
+/// A module's own state is declared this way in the module's file:
 ///
 /// ```text
 /// crate::pod_struct! {
@@ -173,7 +172,7 @@ impl<T, const N: usize> Index<i32> for A<T, N> {
             &self.0[i as u32 as usize]
         }
         #[cfg(not(feature = "checked"))]
-        // SAFETY: documented trade, DESIGN.md section 4; bounds-checked under `checked`.
+        // SAFETY: engine indices are verified under `--features checked`.
         unsafe {
             self.0.get_unchecked(i as u32 as usize)
         }
@@ -286,7 +285,7 @@ impl<const N: usize> A<i32, N> {
             self.0[d..d + k].copy_from_slice(&from.0[s..s + k]);
         }
         #[cfg(not(feature = "checked"))]
-        // SAFETY: as for `A`'s indexing: the documented trade of DESIGN.md section 4.
+        // SAFETY: engine indices are verified under `--features checked`.
         unsafe {
             copy_cells(from.0.as_ptr().add(src as u32 as usize), self.0.as_mut_ptr().add(dst as u32 as usize), n as u32 as usize);
         }
@@ -719,7 +718,7 @@ pub fn drop_in_place_of<H>(h: &mut H) {
 }
 
 // ---------------------------------------------------------------------------
-// Pascal arithmetic that needs more than an operator; see docs/PORTING.md.
+// Pascal arithmetic helpers.
 // ---------------------------------------------------------------------------
 
 /// web2c's `zround` (lib/zround.c): round half away from zero, clamped to +-2147483647.
@@ -750,7 +749,7 @@ pub const fn odd(x: i32) -> bool {
 }
 
 /// `abs`.  `abs(-2^31)` is -2^31, as in the official pdfTeX, whose `integer` is an `int`, and which then does
-/// not take `\\dimen1` for too large: docs/PORTING.md section 11.
+/// not take `\\dimen1` for too large.
 #[inline(always)]
 pub const fn abs(x: i32) -> i32 {
     x.wrapping_abs()
@@ -761,7 +760,6 @@ pub const fn abs(x: i32) -> i32 {
 /// Past 2^31 the two pdfTeXes part.  Arch's has a 64-bit `integer` and holds the true value; the official one has
 /// an `int`, and the same store wraps.  An `i32` cannot hold the first, so a word takes the second: that agrees with a
 /// real pdfTeX, the one most people have, and a sum that comes back through it comes back right, as on both.
-/// docs/PORTING.md section 11 has the rule.
 #[inline(always)]
 pub const fn wrap32(x: i64) -> i32 {
     x as i32
@@ -779,7 +777,7 @@ pub fn pod_bytes<T: Pod>(x: &T) -> &[u8] {
 }
 
 /// The bytes of a POD value, to read it from a file written by this same build.  Files are keyed on
-/// the build id (DESIGN.md section 7), so a `bool` in them holds 0 or 1.
+/// the build id, so a `bool` in them holds 0 or 1.
 #[inline]
 pub fn pod_bytes_mut<T: Pod>(x: &mut T) -> &mut [u8] {
     // SAFETY: as pod_bytes, for a file of this build.

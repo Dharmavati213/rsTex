@@ -44,7 +44,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pro
 import proflib  # noqa: E402
 
 REPO = proflib.REPO
-# In the repository, so always there.  The formats are a target of DESIGN.md section 2 themselves, and the longest public macro run.
+# In the repository, so always available.  Format builds are also a key macro workload.
 TRAIN_ALWAYS = ['ladder/*']
 FORMATS = ['pdftex', 'pdflatex']
 # Long public documents, when refs/corpus has them: a book like SGA3, a macro-heavy manual, papers like the thesis.  All end without an error, so that training does not run the error paths.

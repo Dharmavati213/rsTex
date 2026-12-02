@@ -2,12 +2,12 @@
 //!
 //! Sparse arrays hold token lists as headers in `toks`: §1823 shows `p + 1`, and §1828 asks
 //! `tok_is_empty`, since `link` of such a field would read `mem`.  The other one-word lists here, the
-//! LR stack and the pseudo files, stay in `mem` (PORTING section 16).
+//! LR stack and the pseudo files, stay in `mem`.
 //!
 //! §1683 appends to the caller's token builder and leaves no list in `cur_val`, so §1753 commits its own.
-//! §1811 chooses the help line from `max_reg_help_line`, 0 for 255 and 1 for 32767 (PORTING section 7).
+//! §1811 chooses the help line from `max_reg_help_line`, 0 for 255 and 1 for 32767.
 //!
-//! DROPPED §1842: `active_short` and `active_glue` are whole words in `linebreak.rs`, the only file to use them (PORTING section 11).
+//! DROPPED §1842: `active_short` and `active_glue` are whole words in `linebreak.rs`, the only file to use them.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
 #![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
@@ -287,7 +287,7 @@ impl Tex {
     }
 
     /// §1683
-    /// Appends to the current token builder; cur_val is not set; see PORTING.md.
+    /// Appends to the current token builder; cur_val is not set.
     pub fn scan_general_text(&mut self) {
         let (s, w, d) = (self.scanner_status, self.warning_index, self.def_ref);
         self.scanner_status = ABSORBING;
@@ -320,7 +320,7 @@ impl Tex {
         }
         self.drop_ref();
         self.tb_def_mark = saved_mark;
-        self.cur_val = TEMP_HEAD; // WEB leaves a pointer here, and §497 can read it: PORTING section 15
+        self.cur_val = TEMP_HEAD; // WEB leaves a pointer here, and §497 can read it.
         self.scanner_status = s;
         self.warning_index = w;
         self.def_ref = d;
@@ -713,7 +713,7 @@ impl Tex {
     /// §1744
     ///
     /// `s`, `d` and `e` are `i64`: three dimensions are added here, which Knuth's bound of 2^30 does not cover
-    /// and Arch's 64-bit `scaled` holds.  They go into a word as they wrap (PORTING section 11).
+    /// and Arch's 64-bit `scaled` holds.  They wrap into a 32-bit word.
     pub fn app_display(&mut self, j: i32, b: i32, d: i32) {
         let (mut j, mut b) = (j, b);
         let mut d = d as i64;
@@ -2420,7 +2420,7 @@ mod tests {
 
     #[test]
     fn a_nonempty_mark_is_not_taken_for_an_empty_one() {
-        // A literal `link(sa_bot_mark(q))=null` would read this word of mem: PORTING section 15.
+        // A literal `link(sa_bot_mark(q))=null` would read this word of mem.
         let t = table_machine();
         let (first, bot) = (mark_list(t, b"a"), mark_list(t, b"bc"));
         t.set_link(bot, NULL);

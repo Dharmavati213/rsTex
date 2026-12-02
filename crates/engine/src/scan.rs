@@ -1,7 +1,7 @@
 //! §428-489 Part 26: basic scanning subroutines.
 //!
 //! A procedure includes every module reachable from it, wherever defined: `tools/web.py tangle NAME`.
-//! §478's digit stack stays in `mem`, PORTING section 16.
+//! §478's digit stack stays in `mem`.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
 #![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
@@ -773,13 +773,13 @@ impl Tex {
         }
     }
 
-    /// A read of `\time`, `\day`, `\month` or `\year`: DESIGN section 7.
+    /// Records a read of `\time`, `\day`, `\month`, or `\year` for checkpoint validation.
     #[cold]
     fn scan_date_read(&mut self, m: i32) {
         self.checkpoint_date_read(m);
     }
 
-    /// `\pdfelapsedtime` and `\pdfrandomseed`: a hard taint, DESIGN section 7.
+    /// Marks a hard checkpoint taint on reads of `\pdfelapsedtime` or `\pdfrandomseed`.
     #[cold]
     fn scan_volatile_read(&mut self) {
         self.host.world.mark_taint_because(Taint::Hard, "\\pdfelapsedtime or \\pdfrandomseed was read");

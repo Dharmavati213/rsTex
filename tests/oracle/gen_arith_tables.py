@@ -238,7 +238,7 @@ def grids():
         ("mkern", [[0, 18, 17, 19, 655360, -655360, 65536, -65536, 1, -1, MAXD, -MAXD, 1179648, 1179647, -1179647],
                    [0, 1, -1, 65536, -65536, 98304, -98304, 65535, 1 << 20, MAXD, -MAXD]], tex_mkern),
         # n=-1 and f near 65536, so that §105 has x and y of opposite signs.  A larger |w| makes xn_over_d's u reach
-        # 2^31, where the oracle holds it and the port clamps: a known divergence, docs/PORTING.md section 15.
+        # 2^31, where the 64-bit oracle holds it and rstex wraps/clamps to i32.
         ("mskip", [[-18, -36], [MAXD, MAXD + 1, -MAXD, -MAXD - 1, 1, -1]], tex_mskip),
         ("mskip", [[-1179648, -1179649, 1179648, 18, 0], [MAXD, MAXD + 1, 2**31 - 2, 3 * 2**29, 1, -(2**31 - 2), -MAXD - 1]], tex_mskip),
         ("badness", [[1, 2, 100, 7230584, 7230585, 2**24, MAXD, 65536, 1290, 1291],

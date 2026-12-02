@@ -109,8 +109,8 @@ impl Db {
         file_count
     }
 
-    /// Gives a tree with no `ls-R` the same treatment by walking it.  MiKTeX has none (DESIGN.md
-    /// section 12); every directory beginning with `.` is skipped, as `ignore_dir_p` would.
+    /// Gives a tree with no `ls-R` (such as MiKTeX) the same treatment by walking it;
+    /// every directory beginning with `.` is skipped, as `ignore_dir_p` would.
     fn walk(&mut self, top: &[u8]) -> u32 {
         let mut top_dir = top.to_vec();
         if top_dir.last() != Some(&b'/') {

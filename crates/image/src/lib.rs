@@ -62,7 +62,7 @@
 //!
 //! `read_image`, `write_image` and the image table themselves are the engine's, in `ext.rs`, and the file reading goes
 //! through its World: this crate gets byte slices.  `writeimg.c`'s `epdf_*` values are `f32` in the C, and so here, as
-//! `docs/PORTING.md` asks: `epdf::EpdfDoc::read_pdf_info` converts through `f32` to the final integers.
+//! `epdf::EpdfDoc::read_pdf_info` converts through `f32` to the final integers.
 //!
 //! The oracle's PDF library is xpdf 4.06, built in (see `pdf.rs`), and its PNG library is the system's libpng 1.6.59
 //! (see `png.rs`).  Differences from them are listed at the top of those two files.  `crypt.rs` reads encrypted files

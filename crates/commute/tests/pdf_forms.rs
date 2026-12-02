@@ -122,7 +122,7 @@ fn every_stream_is_balanced() {
     }
 }
 
-/// The same bytes on every platform (DESIGN section 12).  This test pins them on the machine that made the fixtures; on
+/// The same bytes on every platform.  This test pins them on the machine that made the fixtures; on
 /// another platform a different hash means libm or float formatting crept in.  A deliberate change of output changes the
 /// hashes here, and only then.
 #[test]

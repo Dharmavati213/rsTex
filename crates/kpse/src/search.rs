@@ -179,7 +179,7 @@ pub fn listed_racy_ns(changed: u64) -> u64 {
     if changed % 1_000_000_000 == 0 { 2_000_000_000 } else { 20_000_000 }
 }
 
-/// What a directory held when it was last listed, for the next miss: a run looks in `.` for each file it reads, and the thesis came to 512 listings, a third of its system calls.  It is good
+/// Cached directory listing used to answer repeated misses in `.` and personal trees without re-scanning.  It is valid
 /// while the directory's stamp stays, and it is kept only if that stamp is old enough to show a later change, which also covers what the run itself creates there, or a process it starts.
 pub(crate) struct ListedDir {
     stamp: sys::Stamp,

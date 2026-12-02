@@ -1,4 +1,4 @@
-//! Whole streams deflated on other threads (DESIGN.md section 9).
+//! Parallel worker pool for deflating whole PDF and SyncTeX streams.
 //!
 //! The owner of the output hands over a stream's bytes and gets a slot number, in order; the bytes that come out of a
 //! stream depend on nothing but its input and level, so which thread made them does not show.  [`DeflatePool::finish_all`]

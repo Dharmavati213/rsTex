@@ -7,7 +7,7 @@ PATH takes -fmt=pdflatex and -fmt=pdftex and finds formats built by the same bin
 
 Each case of CASES below runs in a new directory, the same absolute path for both engines, one after the other, with the same stale files in place if it asks for them.  Compared:
 
-  - the text of the file, whichever name it has, gunzipped if it is gzip: this is the requirement, and the bytes of the container are not, since DESIGN section 9 makes it members;
+  - the text of the file, whichever name it has, gunzipped if it is gzip: this is the requirement, and the bytes of the container are not, since rstex writes concatenated gzip members;
   - which files the run leaves, by name, and whether the file is gzip;
   - the terminal, the exit status, and the log, masked as tests/integration/run.py masks them;
   - on the candidate, the PDF against a run with SyncTeX off: a run that writes SyncTeX has the same PDF, byte for byte, and the same log, if the case changes nothing but that.

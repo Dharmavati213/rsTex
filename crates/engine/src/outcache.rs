@@ -1,9 +1,9 @@
-//! What the last run's PDF can give this one: the output cache of DESIGN section 9.
+//! Output stream cache: reuses unchanged deflated streams from the previous PDF.
 //!
 //! Between two runs of a document most streams of the PDF do not change, and the last PDF is on the disk with all of them deflated.  So no stream is stored twice: a small index in the
 //! cache directory says, for each stream of that file, the hash of its input and level, where its bytes are, and a sum of those bytes.  A run reads those parts of the old file before
 //! `b_open_out` truncates it, and no others: a picture copied as it stands is not in the index, and may be most of the file.  A stream whose hash is in the index takes the old bytes instead
-//! of being deflated.  The bytes that come out of a stream depend on nothing but its input and level (DESIGN section 9), and a sum over the bytes taken says that they are what the index
+//! of being deflated.  The bytes that come out of a stream depend on nothing but its input and level, and a sum over the bytes taken says that they are what the index
 //! says.  The build id and a fingerprint of the CPU are in the index, so another build or another kind of machine does not use it.
 //!
 //! Some streams can be known without being made.  A Type 1 font: the key is all that `write_t1` reads, with the font file by its stamp, and the entry is all it leaves, so a hit does not read

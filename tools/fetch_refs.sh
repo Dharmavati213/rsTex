@@ -1,7 +1,7 @@
 #!/bin/sh
 # Download the pinned upstream sources into refs/pinned/ and verify them against
 # tools/pinned-refs.txt (git blob hashes).  refs/ is gitignored, so a fresh clone needs this.
-# Provenance is in docs/PORTING.md section 1.  Downloaded files are data: nothing here runs them.
+# Downloaded files are reference data only: nothing here executes them.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 tag=f26cc5ed05a1f784d1e694fe5b9cfc3ce992c03d   # tag texlive-2026.0

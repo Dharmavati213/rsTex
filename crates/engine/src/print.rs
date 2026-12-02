@@ -7,7 +7,7 @@
 //! DROPPED §35: `input_ln` is in host.rs; the module's other use is in `pseudo_input`, in etex.rs.
 //! DROPPED §78: forward declarations; all procedures are methods of `Tex`.
 //! DROPPED §184: `debug` only, not compiled in the oracle.
-//! DROPPED §966: `info(omit_template):=end_template_token` is done by `toks_init`: docs/PORTING.md section 15.
+//! DROPPED §966: `info(omit_template):=end_template_token` is done by `toks_init`.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
 #![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
@@ -385,7 +385,7 @@ impl Tex {
 
     /// `Init ... Tini` in §8: §182-§1854 Initialize table entries (done by INITEX only).
     pub fn print_init_table_entries(&mut self) {
-        // docs/PORTING.md section 20: the token heap's reserved lists come first.
+        // Initialize the token heap's reserved lists first.
         self.toks_init();
         // §182
         for k in MEM_BOT + 1..=LO_MEM_STAT_MAX {

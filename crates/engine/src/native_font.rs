@@ -13,7 +13,7 @@
 //! - **Nothing it would have done shows**: no tracing, `\globaldefs` 0, no pending `\afterassignment`, no interrupt, called from the main loop and no other way, no outer name in a list it reads as an argument, room for a group as WEB counts levels and for the depth of expansion, and the marks of `max_in_stack`, `max_param_stack`, `max_save_stack` and
 //!   `max_buf_stack` high enough that the real macros would not have raised them.  So a high-water mark in the log's statistics comes from a call that really ran, and the first calls of a run do.
 //!
-//! The token heap comes out with other blocks free than the macros would have left, and a list's address is in a word of `mem`: the case of docs/PORTING.md section 15.
+//! The token heap comes out with other blocks free than the macros would have left, and a list's address can appear in a stale word of `mem`.
 //!
 //! `RSTEX_NO_PF` runs the real macros, and is in a checkpoint's key.  It is not under `--no-commute`, so that `tests/corpus/run.py compare`, which sets RSTEX_NO_COMMUTE, judges this path against the oracle.  `RSTEX_PF_PEAK` is a test of the margins below, `tests/native_font/run.py`; `RSTEX_PF_STATS` says at the end what became of the calls, and hashes what stays between runs.
 #![forbid(unsafe_code)]

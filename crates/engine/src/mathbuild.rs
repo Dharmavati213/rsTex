@@ -1,7 +1,7 @@
 //! §1314-1385 Part 48: building math lists.
 //!
-//! The dimensions of §1324 and §1377 are `i64` locals, section 11's rule for a site not in its table
-//! (`w-total_shrink[normal]+q<=z` is in it): a box may be as wide as 2^31-1, the oracle's 64-bit
+//! The dimensions of §1324 and §1377 use `i64` locals so wide sums match 64-bit pdfTeX:
+//! a box may be as wide as 2^31-1, the oracle's 64-bit
 //! `integer` adds another to that, and its tests and halves see the true sum.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]

@@ -1,5 +1,5 @@
 //! rstex-engine: the port of pdfTeX.  One crate, since WEB's call graph is one strongly
-//! connected component.  See docs/DESIGN.md and docs/PORTING.md.
+//! connected component.  See `docs/DESIGN.md`.
 #![allow(non_snake_case, special_module_name, clippy::all)]
 
 #[macro_use]

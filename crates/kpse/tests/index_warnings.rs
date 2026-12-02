@@ -19,7 +19,7 @@ fn text(p: &Path) -> String {
     String::from_utf8(v).unwrap()
 }
 
-/// Sets the environment variable that decides where the cache directory is, so that it is under `cache`, and says where: DESIGN.md section 12.
+/// Sets the platform environment variable so the cache directory resolves under `cache`, returning its path.
 fn cache_goes_under(cache: &Path) -> PathBuf {
     let (var, dir) = if DOSISH {
         ("LOCALAPPDATA", cache.join("rstex").join("cache"))

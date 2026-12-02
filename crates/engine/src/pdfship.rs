@@ -1837,7 +1837,7 @@ impl Tex {
         let t = self.obj_obj_data(n);
         let s = self.tokens_to_string(t);
         // `\pdfrefobj` of an object only reserved so far: the oracle's `delete_toks` lands on `mem[0]`, `zero_glue`, whose `lh` it takes to -1 and with it the
-        // glue orders, which is not followed, and here block 0 is not to be freed.  PORTING section 15, "An object only reserved, at a shipout".
+        // glue orders, which is not followed, and here block 0 is not to be freed.
         if t != NULL {
             self.delete_token_ref(t);
         }
@@ -2110,7 +2110,7 @@ impl Tex {
             self.pdf_info_toks = NULL;
         }
         if !creator_given {
-            // pdf_str_entry_ln("Creator", "TeX"), printed in its pieces: Appendix B
+            // pdf_str_entry_ln("Creator", "TeX"), printed directly as byte slices
             self.pdf_out(b'/' as i32);
             self.pdf_print_s(b"Creator");
             self.pdf_out(b' ' as i32);

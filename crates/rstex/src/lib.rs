@@ -1,12 +1,12 @@
 //! What the `rstex` command does: what web2c's `maininit` and `parse_options` do (texmfmp.c), then `main_body`.  The command itself is `main.rs`.  `commute` runs the same thing, for the
-//! formats it builds and for diagrams with a preamble.  The engine runs on a stack of 1 GiB, since TeX recurses deeply (DESIGN.md section 8): `platform::run_on_stack`.
+//! formats it builds and for diagrams with a preamble.  The engine runs on a stack of 1 GiB, since TeX recurses deeply: `platform::run_on_stack`.
 //!
 //! The rules are texmfmp.c's, because they are what a command that replaces `pdftex` and `pdflatex`
 //! has to keep: one or two dashes, unique prefixes of option names, stopping at the first argument
 //! that is not an option; a first argument with `&` or `\`; the implicit `-ini` from a program name;
 //! `%&` on the first line of the input file.  `TEXMFCNF` is kpathsea's, in `crates/kpse`.
 //!
-//! Format auto-build is in `autofmt.rs`.  The snapshot driver of DESIGN.md section 7 is `run`.  A run looks for a checkpoint unless it is `-ini`, `--no-snapshot` or
+//! Format auto-build is in `autofmt.rs`.  The checkpoint driver is `run`.  A run looks for a checkpoint unless it is `-ini`, `--no-snapshot` or
 //! `RSTEX_NO_SNAPSHOT` says not to, or it has no command line to key one on.  `--until-stable` is in `stable.rs`.
 #![deny(unsafe_code)]
 
@@ -250,7 +250,7 @@ fn getopt_step<'a>(args: &'a [Vec<u8>], optind: &mut usize, o: &mut Options) -> 
     Some((opt, value))
 }
 
-/// Accepted, as it is in C, for a feature the port drops: docs/PORTING.md section 19.
+/// Accepted for CLI compatibility for a legacy pdfTeX feature that rstex omits.
 fn dropped(o: &mut Options, what: &[u8]) {
     let m = warning(&[what, b" is not supported; ignoring it"]);
     o.messages.push(m);

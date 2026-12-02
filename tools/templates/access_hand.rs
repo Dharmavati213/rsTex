@@ -17,7 +17,7 @@ pub fn vet_glue(x: f64) -> f64 {
 /// The well-known strings: WEB string literals that must exist as real string numbers, because
 /// they are stored in or compared with `str_number` variables.  `get_strings_started` makes them
 /// right after the single-character strings, in this order, so `S_EMPTY` is 256 as in tex.ch.
-/// Any other literal stays a byte string (`print_s(b"..")`); see docs/PORTING.md.  Files other
+/// Any other literal stays a byte string (`print_s(b"..")`).  Files other
 /// than strings.rs do not add to this table: at INITEX time use `self.lit_string(b"..")`.
 pub const WELL_KNOWN_STRINGS: &[&[u8]] = &[
     b"", b".tex", b".log", b".dvi", b".pdf", b".fls", b".fmt", b".vf", b"texput", b" (INITEX)",
@@ -181,7 +181,7 @@ impl Tex {
 
     // ---- §140, §152 memory ----
 
-    /// §152.  Compile-time split of lo and hi memory, DESIGN section 4.
+    /// §152.  Compile-time split of lo and hi memory.
     #[inline(always)]
     pub fn is_char_node(&self, p: i32) -> bool {
         p >= MEM_SPLIT
@@ -663,7 +663,7 @@ impl Tex {
         }
     }
 
-    // ---- §1159, `page_so_far` is wide: docs/PORTING.md section 11 ----
+    // ---- §1159, `page_so_far` is wide (i64) ----
 
     /// §643
     #[inline(always)]
@@ -678,7 +678,7 @@ impl Tex {
         self.dvi_v = self.cur_v; }
     }
 
-    /// §691.  A position wraps past 2^31: docs/PORTING.md section 15.
+    /// §691.  A position wraps past 2^31.
     #[inline(always)]
     pub fn pdf_x(&self, p: i32) -> i32 {
         p.wrapping_sub(self.pdf_origin_h)

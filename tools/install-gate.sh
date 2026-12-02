@@ -8,7 +8,7 @@
 #
 # What this does not stop: a push that names the real URL, a clone without this, or anything else that talks to the host,
 # such as `gh` or an API call. All of them run as the same user. It turns accidents and habits into failures, not attacks
-# into failures. Keeping the host's credentials where only the gate finds them would go further; see docs/DESIGN.md.
+# into failures. Keeping the host's credentials where only the gate finds them would go further.
 set -eu
 
 remote=${1:-origin}

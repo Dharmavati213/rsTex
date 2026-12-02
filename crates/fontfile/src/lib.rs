@@ -1,6 +1,6 @@
 //! Type 1 and TrueType font programs, encoding files, map lines, subfonts and ToUnicode, for pdfTeX's
 //! font output: `writet1.c`, `writettf.c`, `writeenc.c`, `mapfile.c`, `subfont.c`, `tounicode.c`, and
-//! `make_subset_tag` from `utils.c`.  (DESIGN.md section 9.)
+//! `make_subset_tag` from `utils.c`.
 //!
 //! A port, not a redesign: the bytes are pdfTeX's, including what is odd about them.  The crate holds
 //! no state and never calls the engine.  Files arrive as `&[u8]`, what the C keeps in statics between

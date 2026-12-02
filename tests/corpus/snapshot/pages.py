@@ -15,7 +15,7 @@ r"""Are page records sound?  crates/engine/src/checkpoint/pages.rs.  A mistake t
     python3 -I tests/corpus/snapshot/pages.py walk --engine BIN [--docs ID,ID]      the state at every record, walked against itself: all of it is known, and on a build with stale_marks, which halves hold nothing
     python3 -I tests/corpus/snapshot/pages.py rejoin --engine BIN [--docs ID,ID] [--steps N] [--flags "..."] [--cost --mix letter,space,comment,aux]    a run that comes back to a state the last run had, and takes its later records
 
---keep-pdf has a run find the PDF that the last one left, as between two runs of a document, and not only the side files: so the output cache of DESIGN section 9 is at work in all of the above, and a run from a record
+--keep-pdf has a run find the PDF that the last one left, as between two runs of a document, and not only the side files: so the output stream cache is exercised throughout, and a run from a record
 has to take what comes after it from there.  A session always does.
 
 BIN is a binary: this finds its format as tools/prof/ does.  A document is a manifest id.  Edits are generated, into a tree of links under target/, and the document's directory is never written to.
@@ -1825,7 +1825,7 @@ def states_held(engine, main, status=0):
 
 
 def restart(args, engine):
-    """An error in a cell is one that only real PGF can say rightly, so the job runs again from its start with the path off, in the same process, and has to find the world as the job found it: DESIGN section 10.
+    """An error in a cell is one that only real PGF can say rightly, so the job runs again from its start with the path off, in the same process, and must see the same filesystem state as the initial run.
     A chain can have put the files it had open back as they were at a record, and the second run reads those.  So each of these is held against a run with the path off, from the same state of the output directory:
     the first pass after a chain, going on from a record, with the last PDF in place or not, under the recorder and with SyncTeX, and from a preamble checkpoint alone."""
     bad = []

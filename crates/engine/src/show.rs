@@ -4,7 +4,7 @@
 //! tangle has them.  Its output is compared with the oracle's `\showbox` by the tests below: see
 //! `tests/oracle/gen_show_tables.py`.
 //!
-//! Lists in nodes are headers in `toks`, so `print_mark` is on those; see docs/PORTING.md, section 15.
+//! Lists in nodes are headers in `toks`, so `print_mark` operates on token-heap headers.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
 #![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
@@ -125,7 +125,7 @@ impl Tex {
     /// §194
     pub fn print_mark(&mut self, p: i32) {
         self.print_char(b'{' as i32);
-        // docs/PORTING.md section 15 has p<0 here.  p=0 is clobbered as well: the oracle's null, and the 0 that
+        // Also guard p=0 here: the oracle's null, and the 0 that
         // `\pdfrefobj` of a reserved object reads from pdf_mem, are both below hi_mem_min, so it prints
         // `{\CLOBBERED.}`.  No list made by scan_toks is 0 here: tb_commit_ref always makes a block.
         if p <= 0 || p >= self.toks_top {
@@ -356,7 +356,7 @@ impl Tex {
                 match self.pdf_dest_type(p) {
                     PDF_DEST_XYZ => {
                         self.print_s(b"xyz");
-                        // PDF_ZOOM_NULL for WEB's null: a zoom of 0 is a number, docs/PORTING.md section 6
+                        // PDF_ZOOM_NULL for WEB's null (a zoom of 0 is a valid number).
                         if self.pdf_dest_xyz_zoom(p) != PDF_ZOOM_NULL {
                             self.print_s(b" zoom");
                             self.print_int(self.pdf_dest_xyz_zoom(p));

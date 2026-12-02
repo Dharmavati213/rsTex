@@ -2,7 +2,7 @@
 //!
 //! **A format load is not a checkpoint restore.**  `load_fmt_file` runs in the middle of §1517, with the
 //! command line in `buffer` and the run's `cur_input`, `selector` and `history` live, so it overwrites
-//! only what §1485-1507 dump, as WEB does.  docs/PORTING.md, notes on `image.rs`.
+//! only what §1485-1507 dump, as WEB does.
 //!
 //! The file, all little-endian as the image is:
 //!
@@ -1126,7 +1126,7 @@ fn r_extra(r: &mut FmtReader) -> Option<Vec<u8>> {
 
 impl Tex {
     /// The chunks a short document must not pay for, as `raw_alloc` says, are where a long one takes most of its dTLB misses: the
-    /// scalars and `eqtb`, the two ends of `mem` and the font arrays.  This moves those to huge pages: 70% fewer on SGA3.
+    /// scalars and `eqtb`, the two ends of `mem`, and the font arrays; collapse them to huge pages once a document grows large.
     pub fn image_collapse_hot(&mut self) {
         let mem = core::mem::offset_of!(Tex, mem);
         for offset in [0, mem, mem + core::mem::size_of::<A<Word, MEM_CAP>>() - 1, core::mem::offset_of!(Tex, char_base), core::mem::offset_of!(Tex, pdf_char_used)] {
@@ -1182,11 +1182,7 @@ pub(crate) fn image_padding(at: u64, image_at: usize, n: usize) -> u64 {
 /// Whether a load maps this section over the image instead of reading it, if it is long enough to have a page of its own.  What a run does not touch then costs it
 /// nothing: `font_info` is 5 MB in the LaTeX format, most of it expl3's `\\fontdimen` tables, and a document that breaks no lines touches no trie.
 ///
-/// `toks`, `eqtb` and `hash_tab` are read, since a run writes to most of their pages anyway: each use of a macro changes a reference count in `toks`, and a new name
-/// lands anywhere in `hash_tab`.  Measured in alternating runs at load 40 on a one-page document and on the thesis.  Reading them with huge pages under what is
-/// over 1 MiB: 32.5 and 2779 ms of CPU, 688 and 1791 page faults.  With small pages: 33.7 and 2894 ms, 1443 and 2552 faults.  Mapping them and copying each page at
-/// once with `MADV_POPULATE_WRITE`: 32.7 and 2869 ms, 1654 and 3056 faults.  Mapping them and taking a fault for each page as it is written is no better for the
-/// one and clearly worse for the other.
+/// `toks`, `eqtb`, and `hash_tab` are read rather than mapped, since runs write across most of their pages (macro refcounts in `toks`, new names across `hash_tab`).
 pub(crate) fn fmt_mapped(name: &str) -> bool {
     matches!(name, "hash" | "str_pool" | "str_start" | "font_info" | "trie_trl" | "trie_tro" | "trie_trc" | "arena")
 }

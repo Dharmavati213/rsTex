@@ -1,4 +1,4 @@
-//! Invariants of the foundation that later agents depend on.
+//! Core engine invariants (memory layout, World isolation, OS-code isolation).
 
 use rstex_engine::consts::*;
 use rstex_engine::raw::*;
@@ -181,7 +181,7 @@ fn image_starts_valid_and_accessors_work() {
     Tex::dealloc(t);
 }
 
-/// DESIGN.md sections 6, 12: side effects go through World, OS-specific code lives in platform/, and
+/// Side effects go through World, OS-specific code lives in platform/, and
 /// only raw.rs and platform/ may use unsafe.
 #[test]
 fn modules_keep_their_discipline() {
@@ -217,7 +217,7 @@ fn modules_keep_their_discipline() {
 }
 
 /// Not a limit, a baseline: the cost of first touching every section of the image.  With huge pages
-/// each touched 2 MiB region costs a zeroed huge page, which matters for the hello.tex target (M5).
+/// each touched 2 MiB region costs a zeroed huge page, which affects startup cost on small documents.
 #[test]
 fn first_touch_cost_is_reported() {
     let start = std::time::Instant::now();

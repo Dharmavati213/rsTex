@@ -12,7 +12,7 @@ autobins = false
 path = "src/lib.rs"
 
 [features]
-# Every array index is bounds-checked: TRIP runs on such a build, `cargo build --release -p rstex --features rstex-engine/checked --target-dir target/checked`, then tests/trip/compare_trip.py target/checked/release/rstex; see DESIGN.md section 4.
+# Every array index is bounds-checked: TRIP runs on such a build (`cargo build --release -p rstex --features rstex-engine/checked --target-dir target/checked`, then `tests/trip/compare_trip.py target/checked/release/rstex`).
 checked = []
 # Keep the generic token paths where capture loops would apply, for differential testing.
 slow_capture = []

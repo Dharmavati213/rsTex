@@ -3,7 +3,7 @@
 A TeX-to-PDF compiler written entirely in Rust, and `commute`, a tikz-cd-compatible commutative diagram tool.
 The main goal is performance, while running real LaTeX documents unchanged on Linux, macOS and Windows.
 
-**Status: under construction.** The design is in [`docs/DESIGN.md`](docs/DESIGN.md).
+**Status: under construction.** See [`docs/DESIGN.md`](docs/DESIGN.md) for architecture details and [`docs/BUILD.md`](docs/BUILD.md) for build instructions.
 
 rstex is a port of pdfTeX. It reads TeX Live's or MiKTeX's data files (packages, fonts, metrics) and does not use their programs
 to compile. LuaTeX features (Lua, OpenType, `fontspec`) are out of scope for now.
@@ -101,7 +101,7 @@ The lines that begin `path=` are for programs, with `path`, `state`, then what t
 
 **Killing a build.** A build under `--until-stable` may be killed at any moment, and the next one with the same job and output directory gives what it would have given with no kill:
 
-- The PDF under its own name is a whole one at every moment, the last run's until a new one replaces it by rename. It is not written in place unless it is a symbolic link or has a second name. A document that asks about its own PDF once it has begun to write it, or that starts a program then, finds an empty file, as in a plain run of rstex, which writes the PDF at its end, and a kill then finds it so as well. pdfTeX's file holds what it has flushed so far, at least up to the end of the last stream it finished, so `\pdffilesize` or `\pdfmdfivesum` of the job's own PDF, an image of it and a program that reads it get other answers there: `docs/PORTING.md` section 15.
+- The PDF under its own name is a whole one at every moment, the last run's until a new one replaces it by rename. It is not written in place unless it is a symbolic link or has a second name. A document that asks about its own PDF once it has begun to write it, or that starts a program then, finds an empty file, as in a plain run of rstex, which writes the PDF at its end, and a kill then finds it so as well. pdfTeX's file holds what it has flushed so far, at least up to the end of the last stream it finished, so `\pdffilesize` or `\pdfmdfivesum` of the job's own PDF, an image of it and a program that reads it get other answers there.
 - The side files have their names throughout, since TeX can read what it is writing, so after a kill they are cut short until the next build under the flag, which first puts back what the last whole pass left. It keeps what it needs for that in `<job>.rstex-state` beside the outputs: leave that file there. A plain run, pdflatex or latexmk does not put them back, and a caller that wants them must run the flag first. The `.log` and `.fls` are not put back: the next pass writes them again, and only the last pass's are the document's.
 - A kill can leave `<job>.pdf.rstex-tmp`, `<job>.synctex(busy)` and `<job>.rstex-fls`, which the next build replaces or takes away. Only with a first line that does not name a file, so that rstex cannot tell the job's name from the command line, can it leave a `.fls` named by the process id, as pdfTeX does.
 
@@ -122,15 +122,15 @@ What it draws is compared with `standalone` and real tikz-cd by `tests/cd/compar
 
 This takes Rust 1.89 or later and leaves `target/release/rstex` and `target/release/commute`. Both read a TeX tree when they run, as above.
 
-The sources that the port follows are not in the repository, as `refs/` is ignored by git. Building does not need them; reading the code against them does, with `tools/web.py` and the section numbers that the comments and `docs/PORTING.md` give. A fresh clone gets them with:
+The sources that the port follows are not in the repository, as `refs/` is ignored by git. Building does not need them; reading the code against them does, with `tools/web.py` and the `§N` section numbers in code comments. A fresh clone gets them with:
 
     tools/fetch_refs.sh         # refs/pinned/: pdftex.web, its change files and web2c's C beside them at the tag texlive-2026.0, checked against tools/pinned-refs.txt
     tools/fetch_c_refs.sh       # refs/pinned-c/: the C side of pdfTeX and kpathsea at that tag, checked against tools/pinned-c-refs.txt
-    tools/make_merged_web.sh    # refs/merged/pdftex-merged.web, made from refs/pinned/ with tie; PORTING's section numbers are this file's
+    tools/make_merged_web.sh    # refs/merged/pdftex-merged.web, made from refs/pinned/ with tie; §N section numbers in comments refer to this file
 
 TRIP and e-TRIP also read `refs/trip/` and `refs/etrip/`, which none of these fetch: they are the files of `texk/web2c/triptrap/` and `texk/web2c/etexdir/etrip/` at the same tag.
 
-Once per clone, `tools/install-hooks.sh` installs the privacy guard as git's hooks (`docs/DESIGN.md` section 13). On a machine that never had the author's private documents, run it as `tools/install-hooks.sh --no-private-sources`.
+Once per clone, `tools/install-hooks.sh` installs the privacy guard as git's hooks (`tools/privacy_guard.py`). On a machine that never had the author's private documents, run it as `tools/install-hooks.sh --no-private-sources`.
 
 The tests:
 

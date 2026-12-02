@@ -87,10 +87,10 @@ LANDMARKS = {
     'knuth/woven/tex': 'tex.web, woven, 536 pages under plain TeX: no LaTeX at all',
     'arxiv/math.CT/2503.22699v1': 'the longest paper in the arXiv sample, 345 pages',
     'arxiv/math.CT/1904.08083v1': 'the most TikZ pictures of any paper in the sample',
-    'ladder/04-latex-hello': 'the floor under LaTeX: a target of DESIGN section 2; training uses it',
-    'ladder/00-plain-hello': 'the floor under plain TeX: a target of DESIGN section 2; training uses it',
-    'ladder/15-tikzcd-many': 'many diagrams in one page set: a target of DESIGN section 2; training uses it',
-    'ladder/03-plain-texweb': 'a target of DESIGN section 2; training uses it',
+    'ladder/04-latex-hello': 'the floor under LaTeX; used in PGO training',
+    'ladder/00-plain-hello': 'the floor under plain TeX; used in PGO training',
+    'ladder/15-tikzcd-many': 'many diagrams in one document; used in PGO training',
+    'ladder/03-plain-texweb': 'long plain TeX document; used in PGO training',
 }
 # The same text as another document, but for a line: found by comparing word shingles of all public main files, which also says that no other row of the set is so close to a trained document.
 SAME_TEXT = {'knuth/woven/tex': 'ladder/03-plain-texweb'}

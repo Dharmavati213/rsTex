@@ -1,7 +1,7 @@
 //! §1510-1519 Parts 51-52: the main program, debugging.
 //!
 //! `main_body` is §1512 and §1517 literally, in WEB's order: `initialize` runs on every run, and a
-//! format load happens in the middle of §1517.  docs/PORTING.md, notes on `image.rs` and `main.rs`.
+//! format load happens in the middle of §1517.
 //! `init_prim` and §1649 are generated from the tangled WEB, one line per `primitive`.
 //!
 //! What web2c's texmfmp.c does before `main_body` is in `crates/rstex/src/lib.rs`.
@@ -34,7 +34,7 @@ pub struct HVars {
 }
 
 /// §1514 prints `hash_size`, 15000 in the oracle.  It is 0 here, every control sequence being above
-/// `eqtb_size`, and the line has to read the same.  docs/PORTING.md, notes on `hash.rs`.
+/// `eqtb_size`, and the line has to read the same.
 pub(crate) const ORACLE_HASH_SIZE: i32 = 15000;
 
 /// §1512 `const_chk`, with what `state.rs` can hold: the capacities are fixed at compile time.
@@ -120,13 +120,13 @@ impl Tex {
         }
 
         // Every control sequence made at run time is above eqtb_size, whatever hash_extra says, and
-        // the `next` and `text` arrays start as zero.  docs/PORTING.md, notes on `main.rs`, `hash.rs`.
+        // the `next` and `text` arrays start as zero.
         self.eqtb_top = EQTB_CAP as i32 - 1;
         self.hash_top = self.eqtb_top;
 
         self.history = FATAL_ERROR_STOP; // in case we quit during initialization
         if self.ready_already != 314159 {
-            // `Check the "constant" values` is not ported: docs/PORTING.md section 8.
+            // `Check the "constant" values` is enforced at compile time instead of runtime.
             self.initialize(); // set global variables to their starting values
             crate::prof_phase!("initialize");
             if self.ini_version {
@@ -313,7 +313,7 @@ impl Tex {
         self.random_seed = (self.microseconds * 1000) + (self.epochseconds % 1000000);
         self.init_randoms(self.random_seed);
         // §941 Compute the magic offset.  `math_spacing` is the constant MATH_SPACING and not a
-        // string in the pool, so the offset is an offset into that: docs/PORTING.md section 7.
+        // string in the pool, so the offset is an offset into that.
         self.magic_offset = -9 * ORD_NOAD;
         // §75 Initialize the print selector based on interaction
         if self.interaction == BATCH_MODE {
@@ -1903,7 +1903,7 @@ impl Tex {
         self.v_main.pdftex_banner_init = true;
     }
 
-    /// External: texmfmp.c `readtcxfile`.  The TCX reader is dropped, docs/PORTING.md section 19: this
+    /// External: texmfmp.c `readtcxfile`.  TCX table loading is omitted: this
     /// finds the file as C does, since §61 and §562 print the name found, and installs the table of
     /// `cp227.tcx`, the one every TeX Live format is built with, whatever the file says.
     /// The CLI warns about any other name.

@@ -51,7 +51,7 @@ splittopskip tabskip spaceskip xspaceskip parfillskip""".split()
 MUGLUE = 'thinmuskip medmuskip thickmuskip'.split()
 TOKS = 'output everypar everymath everydisplay everyhbox everyvbox everyjob everycr errhelp pdfpagesattr pdfpageattr pdfpageresources pdfpkmode everyeof'.split()
 PAGE_DIMEN = 'pagegoal pagetotal pagestretch pagefilstretch pagefillstretch pagefilllstretch pageshrink pagedepth'.split()
-# Encoding-dependent extensions that exist only with -enc or -mltex; DESIGN section 3 drops them, and they must stay undefined here.
+# Encoding-dependent extensions that exist only with -enc or -mltex; omitted by rstex, so they must stay undefined.
 ABSENT = 'charsubdef charsubdefmax charsubdefmin endmubyte mubyte mubytein mubytelog mubyteout noconvert specialout tracingcharsubdef xchrcode xordcode xprncode'.split()
 
 # Values to run the scenario under.  Default for a parameter not named here: DEFAULT_*.
@@ -1142,7 +1142,7 @@ def generate(jobs=8):
                 raise SystemExit(f'{p}: enc/ml primitive not in the ABSENT list')
             main = write_doc('prim', disp, absent_doc(p))
             prim_names.append(disp)
-            entries.append(entry(f'coverage/prim/{disp}', main, notes='must stay undefined: exists only with -enc or -mltex, dropped by DESIGN section 3'))
+            entries.append(entry(f'coverage/prim/{disp}', main, notes='must stay undefined: exists only with -enc or -mltex, omitted by rstex'))
             continue
         kept, removed = refined[p]
         main = write_doc('prim', disp, PRELUDE + '\n'.join(kept) + END_TEXT)
@@ -1234,13 +1234,13 @@ def generate(jobs=8):
                    and r['name'] not in INT + DIMEN + GLUE + MUGLUE + TOKS + PAGE_DIMEN]
     exclusions = [
         {'what': f'{len(ABSENT)} encTeX and MLTeX primitives ({", ".join(ABSENT)}) are tested only as undefined',
-         'why': 'They exist only with -enc or -mltex. DESIGN section 3 drops those modes, so the -enc and -mltex paths are not run.'},
+         'why': 'They exist only with -enc or -mltex, which rstex omits.'},
         {'what': f'{len(NO_BARE)} primitives have no bare-use document: ' + ' '.join(sorted(NO_BARE)),
          'why': 'A bare use would swallow the rest of the document or end the job. Their probes and prim-fatal entries cover the same paths.'},
         {'what': f'{len(no_specific)} primitives have no hand-written probe in their main document ({", ".join(no_specific)})',
          'why': 'They end the job, so they are only in prim-fatal and prim-ini.'},
         {'what': r'\everyjob at format load is reached only through the system formats; \dump output is judged by its log and by the .fmt existing',
-         'why': 'rstex lays out its format differently (DESIGN sections 4 and 7), so .fmt bytes do not compare. A format cannot be loaded across engines.'},
+         'why': 'rstex uses a flat format image layout, so .fmt bytes are not interchangeable across engines.'},
     ]
     counts = {'prim-main': len(prim_names), 'prim-bare': len(bare_names), 'prim-value': len(value_names), 'prim-image': len(image_names), 'prim-fatal': len(fatal_names),
               'prim-fatal-moved-from-probes': moved, 'prim-ini': len(ini_names), 'prim-inventory': len(inventory)}

@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-r"""When does a run write a checkpoint, and what does the cache come to?  DESIGN section 7, "whether to write one".  run_snapshot.py asks if a checkpoint is sound, with
+r"""Tests checkpoint write policy and cache eviction behavior.  run_snapshot.py asks if a checkpoint is sound, with
 RSTEX_CHECKPOINT_POLICY=always; this asks what the program does by itself, and that it never shows in the output.
 
     python3 -I tests/corpus/snapshot/policy.py --engine ENGINE

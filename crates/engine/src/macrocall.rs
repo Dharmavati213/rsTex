@@ -1,6 +1,6 @@
 //! §414-427 Part 25: macro_call.
 //!
-//! Token lists are in `toks`, not `mem`: docs/PORTING.md, "macro_call".
+//! Token lists live in `toks`, not `mem`.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
 #![allow(non_snake_case, unused_mut, unused_imports, dead_code)]

@@ -1,9 +1,9 @@
-//! Line ends, on every system, through the real program: DESIGN.md section 12, "Text".  web2c's `input_line` stops at LF, CR or CRLF wherever it runs, c-fopen.h's `FOPEN_W_MODE` is `"wb"`, so that a log and a
+//! Cross-platform line-ending handling through the CLI.  web2c's `input_line` stops at LF, CR or CRLF wherever it runs, c-fopen.h's `FOPEN_W_MODE` is `"wb"`, so that a log and a
 //! `\write` file have LF on Windows too, and the same source gives the same bytes under any of them.  None of this needs a TeX tree: `-ini` loads no format.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-/// DESIGN.md section 12: the environment variable that puts the cache directory under some directory.
+/// Platform environment variable that places the cache directory under a given directory.
 const CACHE_VAR: &str = if cfg!(windows) {
     "LOCALAPPDATA"
 } else if cfg!(target_os = "macos") {
@@ -66,7 +66,7 @@ fn any_line_end_gives_the_same_files_and_they_have_lf() {
         let (log, side, pdf) = (std::fs::read(d.join("doc.log")).unwrap(), std::fs::read(d.join("side.out")).unwrap(), std::fs::read(d.join("doc.pdf")).unwrap());
         assert_eq!(side, b"a line\ntwo\nlines\n", "{name}: a \\write file has LF");
         assert!(!log.contains(&b'\r'), "{name}: the log has LF");
-        assert!(!o.stdout.contains(&b'\r'), "{name}: DESIGN.md's Terminal row: the bytes, when redirected");
+        assert!(!o.stdout.contains(&b'\r'), "{name}: stdout must use LF when redirected");
         results.push((log, side, pdf));
     }
     assert!(results[0] == results[1], "LF and CRLF differ");
@@ -74,7 +74,7 @@ fn any_line_end_gives_the_same_files_and_they_have_lf() {
 }
 
 /// `input_line` passes over a byte order mark under `#ifdef WIN32`, and elsewhere it is three characters of the document, which here start a paragraph.  So pdfTeX's answer depends on the system, and this says
-/// what each has: the one place a source file means another thing on another system, DESIGN.md section 12.
+/// what each platform produces: the one place a source file means another thing on Windows vs Unix.
 #[test]
 fn a_byte_order_mark_is_for_windows_alone() {
     let d = scratch("mark");

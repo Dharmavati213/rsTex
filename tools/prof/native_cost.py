@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-r"""native_cost.py: what a diagram costs on the native path of DESIGN.md section 10, beyond the typesetting of its cells and labels.
+r"""native_cost.py: diagram cost on the native path beyond typesetting cells and labels.
 
     native_cost.py --engine PATH [--count 100] [--commute PATH-TO-THE-EXAMPLE]
 

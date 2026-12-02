@@ -6,7 +6,7 @@
 //! `vert_break` keeps Arch's values, with `cur_height` written out as `active_width[1]`.  So are `page_so_far`, `insert_penalties`,
 //! `least_page_cost`, `best_size` and `best_height_plus_depth`, which can come back from past 2^31 and choose the break, with `\pagetotal`
 //! and the like wrapping where they are read.  Every other running sum here is in a node's word, which wraps, as it does on
-//! the official pdfTeX: the rule of docs/PORTING.md section 11.
+//! the official 32-bit pdfTeX.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
 #![allow(non_snake_case, unused_mut, unused_imports, dead_code)]

@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""run.py: the same PDF on every system.  DESIGN.md section 12: "every platform must produce the same PDF bytes for the same inputs".
+"""run.py: verifies byte-identical PDFs across Linux, macOS, and Windows.
 
     run.py --engine PATH --label NAME      compiles each document here, cold and then warm, and writes target/cross-os/NAME/sums.txt
     run.py --compare DIR DIR...            says if the sums.txt in those directories agree; exit status 1 if not

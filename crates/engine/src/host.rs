@@ -1,4 +1,4 @@
-//! Host and World, DESIGN.md section 6: everything that is not POD, and every side effect.
+//! Host and World: all non-POD runtime state and OS side effects.
 //!
 //! - **World** is the only path to the operating system.  While a checkpoint may yet be taken, each lookup, read, stat
 //!   and variable is recorded as an [`Observation`]; the clock, the shell and the terminal mark the run tainted instead.
@@ -105,7 +105,7 @@ pub enum Taint {
 }
 
 /// One observation of the outside world.  A checkpoint is valid only if each observation in its
-/// ordered log would get the same answer now (DESIGN.md section 7).
+/// ordered log would get the same answer now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Observation {
     Lookup { name: Vec<u8>, format: i32, must_exist: bool, found: Option<Vec<u8>> },
@@ -120,7 +120,7 @@ pub enum Observation {
     Output { path: Vec<u8> },
 }
 
-/// How a file read is checked again: DESIGN.md section 7.
+/// How a file read is re-validated on checkpoint restore.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadKind {
     /// By its content.
@@ -2251,7 +2251,7 @@ impl Host {
     /// creates the file now, empty, as the oracle's `fopen` does, so that the job sees whether it can.  If the job ends
     /// with no pages, that empty file is what stays, as on the oracle, which takes the file away if it wrote anything
     /// (`garbage_warning`).  During the run the oracle's file holds what stdio has flushed, from the end of the first
-    /// stream on, and this one nothing: PORTING section 15, "The job's own PDF, during the run".
+    /// stream on, whereas rstex writes the PDF at the end.
     fn out_slot(&mut self, f: FileId, path: &[u8]) -> Option<Slot> {
         if f == PDF_FILE {
             self.hv.outcache.capture(path);
@@ -2863,7 +2863,7 @@ impl Tex {
         self.host.term_flush();
         self.host.world.recorder_finish();
         // SyncTeX's file still open: an exit with no §1513, as utils.c `pdftex_fail` and texmfmp.c `input_line` make.  Under `-synctex` below 0 the oracle's file is a `FILE *`, which `exit`
-        // flushes, so all that was recorded is in it, a sheet half done or an `Input:` line after the last one.  A `gzFile` is not flushed, and the container is not the oracle's anyway: DESIGN section 9.
+        // flushes, so all that was recorded is in it, a sheet half done or an `Input:` line after the last one.  A `gzFile` is not flushed, and rstex writes multi-member gzip anyway.
         if self.v_image.sync.file_open && self.v_image.sync.no_gz {
             self.synctex_cut();
         }
@@ -3679,7 +3679,7 @@ mod tests {
         Tex::dealloc(t);
     }
 
-    /// A format load must not touch what §1517 has already set up: docs/PORTING.md, image.rs.
+    /// A format load must not touch what §1517 has already set up (see `image.rs`).
     #[test]
     fn format_sections_leave_the_live_state_alone() {
         let in_format = |name: &str| POD_SECTIONS.iter().find(|s| s.name == name).unwrap().in_format;

@@ -21,7 +21,7 @@ from array import array
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# Short names for the documents DESIGN.md section 2 sets targets for.  A name that is no key here is taken as a manifest id.
+# Short names for common benchmark documents.  Any other name is treated as a manifest id.
 NAMED = {
     'hello': 'ladder/04-latex-hello',
     'plain-hello': 'ladder/00-plain-hello',

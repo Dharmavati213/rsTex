@@ -89,7 +89,7 @@ python3 -I tests/corpus/test_lognorm.py
 python3 -I tests/corpus/run.py compare --engine W --run-id CHANGE --raster none --mode both --box-log always --timeout-scale 5 --filter '^(ladder/|user/|arxiv/math\.AG/|local/sga3/SGA3-English$)'
 python3 -I tests/gate_verdict.py target/corpus/runs/CHANGE/results.jsonl   # also fails a nondeterministic row, which compare's status lets pass
 
-# The native diagram path, DESIGN section 10: about half an hour
+# Native diagram path (~30 min)
 C="python3 -I tests/corpus/cd/compare_native.py"
 $C floor-check --engine W
 $C geometry --engine W --engine-arg=--commute-report --show 40 --floor tests/corpus/cd/native_floor.json
@@ -102,7 +102,7 @@ python3 -I tests/cd/native/adversarial/cost.py --engine W
 S="python3 -I tests/corpus/snapshot/warm_equals_cold.py --engine W"
 $S --path-on --filter '^(ladder/|user/)'
 
-# The output cache, DESIGN section 9
+# Output stream cache
 python3 -I tests/corpus/snapshot/outcache.py --engine BIN
 RSTEX_CRITIC_ENGINE=BIN python3 -I tools/prof/critic/oc_adv.py
 $S --keep-pdf
@@ -128,7 +128,7 @@ $S --synctex --path-on --fls --keep-pdf --filter '^(ladder/|user/)'
 python3 -I tests/corpus/snapshot/pages.py session --engine BIN --doc arxiv/math.AG/1912.07119v3 --steps 8 --flags "$F"   # and --doc user/main
 python3 -I tests/corpus/snapshot/pages.py verify --engine BIN --docs 'ladder/17-class-scrbook,arxiv/math.AG/1912.07119v3' --flags "$F"
 
-# Page records and the preamble checkpoint, DESIGN section 7
+# Page records and preamble checkpoints
 python3 -I tests/corpus/snapshot/pages.py gate --engine BIN
 python3 -I tests/corpus/snapshot/pages.py gate --engine BIN --keep-pdf
 $S --filter '^(ladder/|user/|arxiv/math\.AG/)'
@@ -310,7 +310,7 @@ L6 reports `equal`, or `equal-masked` when the only difference is the version st
 its own banner cannot avoid that. Such an entry is `identical`, and the summary counts the two apart. A mask hides the offsets, so `equal-masked` also needs `qpdf --check` to say nothing of the candidate that it does not say of the oracle: an included PDF can bring its own faults, and the oracle copies them too. A banner a document copies somewhere else,
 hyperxmp's metadata for one, or its CRC in `\pdfuniqueresname`, is no longer only that string: those entries are on `known_divergences.txt`. The mask takes exactly `(rstex)`: any other string in that place, or a cross-reference table left as it was, is a difference, and `banner-other-string` and `banner-stale-table` in `mutate/bugs.py` show that. A build with the feature `oracle-banner` has the oracle's string, so a compare of it, through a wrapper with formats it built, must find no `equal-masked`: a document's L6 is plainly `equal` or `equal-inflated`. A document can turn compression back on after the prelude, as `pdfx` and `hyperxmp` do, and then L6 would be comparing deflate output; `\pdfobjcompresslevel=3` puts the banner in an object stream, which moves its index. So where the bytes differ and a stream is compressed, both files are compared again with their streams decompressed, and with each `/Length`, `/First`, object-stream index and cross-reference stream masked. Agreement there is `equal-inflated`, under the same condition on `qpdf --check`. A `/ModDate` of a file the run itself wrote and embedded is the time of the run, which `FORCE_SOURCE_DATE` does not pin: if that is all L5 finds it does not count, and L6 masks it too, for any embedded file. `\pdffilemoddate` itself is compared on the integration cases.
 
-**What the PDF comparison does not judge, on purpose:** object numbers, `/ID`, subset tags, deflate bytes and level (DESIGN section 9 picks its own levels, so only compressed or not is compared; L6 sees numbering and tags). Dates count, because both sides run under one clock.
+**What the PDF comparison does not judge, on purpose:** object numbers, `/ID`, subset tags, deflate bytes and level (rstex picks its own deflate levels, so only compressed or not is compared; L6 sees numbering and tags). Dates count, because both sides run under one clock.
 
 Log normalization removes the banner, the `%&` and `\write18` notes, the output directory, the memory and PDF statistics, the byte count of the
 output file, the program name in `!pdfTeX error:` and `pdfTeX warning:` messages along with the line wrap that name moves, and in format builds the dump statistics. L2 compares only the dumps themselves, from `Completed box being shipped out` to the blank
@@ -452,23 +452,23 @@ Under the defaults every bug here is caught. Under `--bringup`, 14 are missed, a
 
 ## The snapshot group
 
-`snapshot/run_snapshot.py` is the gate for the preamble snapshot of DESIGN section 7. 372 cases, one group per kind of observation: configuration, lookups and shadow probes, reads, what earlier passes left behind, stat-like primitives, volatile reads, hard taint, the run's own writes, stacked files, what a restore has to bring back, runs with no output directory, the cache itself. Each changes the outside world between runs and asserts that the next run equals a cold compile in PDF bytes, normalized log, side files and exit status, and also what the terminal saw when the cold engine is the same program: `--cold-engine "ENGINE --no-snapshot"`. A case whose change a cold compile cannot see fails as VACUOUS, so a test that could not catch anything cannot pass. The cases of the cache group that have a protocol of their own hold a hostile or damaged file, a race, a kill in mid-run, no HOME and no space; they are for rstex only.
+`snapshot/run_snapshot.py` is the gate for preamble checkpoints. 372 cases, one group per kind of observation: configuration, lookups and shadow probes, reads, what earlier passes left behind, stat-like primitives, volatile reads, hard taint, the run's own writes, stacked files, what a restore has to bring back, runs with no output directory, the cache itself. Each changes the outside world between runs and asserts that the next run equals a cold compile in PDF bytes, normalized log, side files and exit status, and also what the terminal saw when the cold engine is the same program: `--cold-engine "ENGINE --no-snapshot"`. A case whose change a cold compile cannot see fails as VACUOUS, so a test that could not catch anything cannot pass. The cases of the cache group that have a protocol of their own hold a hostile or damaged file, a race, a kill in mid-run, no HOME and no space; they are for rstex only.
 
 `--check-mutants` proves the group can fail: the system pdflatex must pass all of it, an engine that replays its first run must fail every visible change, and a real preamble dump by `mylatexformat` keyed on the preamble's text must fail where a naive snapshot would. The last gives a realistic idea of what an unsound snapshot gets wrong.
 
-Three cases were traps for section 7 as first written, not for a bug in an implementation, and their `why` says how: `volatile/c-sys-copied-in-preamble`, `volatile/pgfmath-seed-used-in-body` and `read/tds-tree-same-stat`. Section 7 now says what is done about each.
+Three regression cases specifically guard subtle invalidation traps: `volatile/c-sys-copied-in-preamble`, `volatile/pgfmath-seed-used-in-body`, and `read/tds-tree-same-stat`.
 
 A case tests a restore only if there was one, so each run also reports how many second runs and check runs really restored. rstex says so through `RSTEX_CHECKPOINT_TRACE`, and an engine with no cache reports none.
 
 `snapshot/policy.py` asks when a run writes a checkpoint by itself, which everything else here sets aside with `RSTEX_CHECKPOINT_POLICY=always`: the first run of a small document only leaves a stamp, the second writes, a body edit or a touch is the same preamble, an edited one writes nothing until it stays, a long one writes at first sight, a sealed file that changes is a damaged one, and old files go when one is published. Every run there is also compared with `--no-snapshot`.
 
-`snapshot/outcache.py` holds what a change to the world may do to the output cache of DESIGN section 9, each case against a run without it and with a bound on what it should have found, and what a run does by itself: the first index from the second sight of a PDF, nothing under `--no-snapshot`, and only the parts of the old file that the index names. `snapshot/warm_equals_cold.py --keep-pdf` leaves the last PDF in its place, and every stream of a warm run must then come from it, with the outputs of a cold run. `--check-mutants` shows that this fails, on six caches that are wrong on purpose: three take the wrong bytes with sums that pass, and three are right and find nothing.
+`snapshot/outcache.py` holds what a change to the world may do to the output cache, each case against a run without it and with a bound on what it should have found, and what a run does by itself: the first index from the second sight of a PDF, nothing under `--no-snapshot`, and only the parts of the old file that the index names. `snapshot/warm_equals_cold.py --keep-pdf` leaves the last PDF in its place, and every stream of a warm run must then come from it, with the outputs of a cold run. `--check-mutants` shows that this fails, on six caches that are wrong on purpose: three take the wrong bytes with sums that pass, and three are right and find nothing.
 
 `snapshot/warm_equals_cold.py` is the other half, on real documents: under `run.py compare`, every engine call runs cold, writing and warm from the same state of the output directory, and where that restored, once more with the file old enough, and then sealed, with no sum of the image. All must leave the same bytes, and compare then judges what the last of them left against the oracle. A compare runs the literal engine, so that says nothing of the native diagram path: `--path-on` takes it back on, keeps those runs equal, counts the diagrams on the path and judges nothing against the oracle, which `cd/compare_native.py documents` does. `tools/prof/warm.py` measures cold, writing and sealed.
 
 ## The native diagram gate
 
-`cd/extract.py` takes every `tikzcd` from every document in the corpus, the arXiv sample and the owner's documents included, and writes one page per diagram under its own preamble: `manifests/cd.json` and the untracked `cd.local.json`. `cd/compare_native.py eligibility` asks `commute` which it handles. `geometry` is the gate of DESIGN section 10: box dimensions exactly, the text in order, and pixels at 400 dpi, where 0.05 bp is enough to fail; `check-negative` shows that. A diagram an engine declines to real PGF proves nothing about the native path, so the engine has to report those, with `--engine-arg=--commute-report`, and the tool states the share per source and the reasons.
+`cd/extract.py` takes every `tikzcd` from every document in the corpus, the arXiv sample and the owner's documents included, and writes one page per diagram under its own preamble: `manifests/cd.json` and the untracked `cd.local.json`. `cd/compare_native.py eligibility` asks `commute` which it handles. `geometry` checks box dimensions exactly, the text in order, and pixels at 400 dpi, where 0.05 bp is enough to fail; `check-negative` shows that. A diagram an engine declines to real PGF proves nothing about the native path, so the engine has to report those, with `--engine-arg=--commute-report`, and the tool states the share per source and the reasons.
 
 `cd/compare_native.py streams` goes further for the diagrams that take the path: the content stream of each page, byte for byte against real PGF's. `documents` judges whole documents with the path on: the user's and the arXiv papers whose oracle loaded tikz-cd, with the whole log but for the figures that `compare_native.py statistics` names. `compare` itself runs with `RSTEX_NO_COMMUTE=1`, as it judges the literal engine.
 
@@ -504,7 +504,7 @@ $G --results target/corpus/runs/local-1/results.json --user-results RESULTS_COVE
 
 ## Running it: tiers, cost, and the baseline
 
-Everything below was measured on 2026-11-03 on this machine: 16 cores, TeX Live 2026, pdfTeX 1.40.29, with other agents compiling Rust at the same time (load average between 7 and 22 through the baseline). `python3 -I tests/corpus/table.py --compare baseline` prints the tables again from what is recorded.
+Baseline numbers below were measured on a 16-core Linux machine with TeX Live 2026 (pdfTeX 1.40.29). `python3 -I tests/corpus/table.py --compare baseline` prints the tables again from what is recorded.
 
 ### One line for bring-up
 
@@ -640,7 +640,7 @@ That is three runs, and all three are recorded under `target/corpus/runs/`. `bas
 What the identical verdicts rest on:
 
 | Level, last-pass results | Equal | Not judged |
-pdflatex against itself cannot show a false difference that needs another engine name or banner. So rstex's M4 build also went through the standard tier, last pass, no raster (`target/corpus/verify/runs/rstex-standard*`), and that found three more in this runner, all fixed: a qpdf complaint on an included PDF held against the candidate at L6, the banner key with an underscore, and the banner inside an object stream. What is left there is 1,065 / 1,094, and the 29 are the engine's or its wrapper's: `, glue set 0.0` in box dumps, `changing` for `reassigning` at 2^31 - 1, a 32768 pt limit, and `-fmt=latex`, which the wrapper does not map. Since then the box dumps agree and the wrapper maps it, and of those only the two at 2^31 are left, on the accepted list.
+pdflatex against itself cannot show a false difference that needs another engine name or banner. Running rstex through the standard tier last pass, no raster (`target/corpus/verify/runs/rstex-standard*`), and that found three more in this runner, all fixed: a qpdf complaint on an included PDF held against the candidate at L6, the banner key with an underscore, and the banner inside an object stream. What is left there is 1,065 / 1,094, and the 29 are the engine's or its wrapper's: `, glue set 0.0` in box dumps, `changing` for `reassigning` at 2^31 - 1, a 32768 pt limit, and `-fmt=latex`, which the wrapper does not map. Since then the box dumps agree and the wrapper maps it, and of those only the two at 2^31 are left, on the accepted list.
 
 |---|---:|---|
 | L0, the log, exit status; L4, L5 and L7 where there is a PDF | every comparable entry | |

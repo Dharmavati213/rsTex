@@ -2,7 +2,7 @@
 //!
 //! A box dimension can be near 2^31 here, and a font parameter or `\delimiterfactor` can be anything.  All that WEB computes
 //! here ends in a node's word, which cannot hold Arch's 64-bit value, so this is the official pdfTeX's chain, literal in `i32`
-//! and wrapping, comparisons with it: docs/PORTING.md section 11.  `var_delimiter`'s `w` is the one `i64`, as a `w` that wraps
+//! and wrap into 32-bit words.  `var_delimiter`'s `w` is the one `i64`, as a `w` that wraps
 //! before it reaches `v` would never stop.
 //!
 //! WEB's `magic_offset` has no use here: the spacing table is `MATH_SPACING`, indexed directly, since there is no

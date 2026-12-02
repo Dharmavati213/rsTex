@@ -1,4 +1,4 @@
-//! Finding the TeX tree (DESIGN.md section 12).  kpathsea has this easy: it lives among the binaries,
+//! Locating the TeX tree.  kpathsea has this easy: it lives among the binaries,
 //! and derives `SELFAUTOLOC` and friends from its own location.  rstex can be anywhere.  So, in order:
 //!
 //! 1. `RSTEX_TEXMF`: a list of texmf trees, separated like any search path.  The first is the main
@@ -25,7 +25,7 @@ pub enum TreeSource {
     Miktex,
     /// A well-known location.
     WellKnown,
-    /// Nothing: no tree on this machine.  Only the current directory is searched.
+    /// No TeX tree found; only the current directory is searched.
     None,
 }
 

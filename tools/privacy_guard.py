@@ -2208,7 +2208,7 @@ def run(args):
     report(scanner.findings, args.report_limit)
     if any(rule[0] in "gh" for rule, _, _, _ in scanner.findings):
         print("privacy_guard: a binary, encoded data or engine output needs a person to look at it before it can be listed; "
-              "see docs/DESIGN.md, section 13. Agents ask, they do not add the line.", file=sys.stderr)
+              "see tools/privacy-allowed-binaries.txt.", file=sys.stderr)
     print("privacy_guard: %d blobs, %d messages, %d bytes; sources: %d text files, %d file hashes; %d findings"
           % (scanner.blobs, scanner.messages, scanner.bytes, sources.text_files, len(sources.hashes),
              len(scanner.findings)), file=sys.stderr)

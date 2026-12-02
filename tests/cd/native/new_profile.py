@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-r"""One command for a TeX tree the native paths do not know: a table entry, and a verdict on whether it may stay.  DESIGN section 10, "Versions"; docs/BUILD.md says when to run it.
+r"""Generates and verifies a macro profile for a new TeX Live tree (see docs/BUILD.md).
 
     python3 -I tests/cd/native/new_profile.py [--name ID] [-j N] [--work DIR] [--only STEP]... [--probe BIN] [--no-build] [--keep-work] [--keep-table]
 

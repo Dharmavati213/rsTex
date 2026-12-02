@@ -9,7 +9,7 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 
-/// DESIGN.md section 12: the environment variable that puts the cache directory under some directory, and where under it.
+/// Platform environment variable that places the cache directory under a given directory, and its path.
 #[cfg(windows)]
 const CACHE_VAR: (&str, &str) = ("LOCALAPPDATA", "rstex/cache");
 #[cfg(target_os = "macos")]

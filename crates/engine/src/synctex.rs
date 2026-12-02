@@ -351,7 +351,7 @@ impl Tex {
     }
 
     /// `synctexstartinput`, §1909: each time TeX opens a file a new tag is created and stored in the current input.  It does so whether or not `\\synctex` is ever set, unless `-synctex=0` turned it off, and that shows without any
-    /// SyncTeX: `get_node` writes the tag into the two SyncTeX words of a node, as pdfTeX does, where the oracle can read them later as old words, under a matrix, as a destination's rectangle (docs/PORTING.md, section 15).
+    /// SyncTeX: `get_node` writes the tag into the two SyncTeX words of a node, as pdfTeX does, where pdfTeX can read them later as stale words under a matrix (e.g., an unset destination rectangle).
     pub fn synctex_start_input(&mut self) {
         self.synctex_read_option();
         if self.v_image.sync.off {

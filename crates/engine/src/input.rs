@@ -1,7 +1,7 @@
 //! §319-353 Parts 21-23: syntactic routines, input stacks and states.
 //!
 //! `print_cmd_chr` carries all the `@<Cases of |print_cmd_chr|...@>` of the program.  Token lists are
-//! in `toks`, not `mem`: docs/PORTING.md, "Token lists".
+//! in `toks`, not `mem`.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
 #![allow(non_snake_case, unused_mut, unused_imports, dead_code)]

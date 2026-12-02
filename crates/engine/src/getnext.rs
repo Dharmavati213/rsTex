@@ -1,7 +1,6 @@
 //! §354-387 Part 24: getting the next token.
 //!
-//! Token lists are in `toks`, not `mem`: docs/PORTING.md, "Token lists".  `get_next` is split as in DESIGN.md
-//! section 8, into `get_next_leaf` and `get_next_slow`.
+//! Token lists live in `toks`, not `mem`.  `get_next` is split into `get_next_leaf`, `get_next_hot`, and `get_next_literal`.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
 #![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
@@ -117,9 +116,8 @@ impl Tex {
         }
     }
 
-    /// §363, for the tokens of a list that need no more than this, DESIGN.md section 8: the character tokens outside the
-    /// tests of §364 and §381, the braces, and the control sequences that are neither outer nor §364's.  On the thesis
-    /// that is 89% of the fetches.  The result is the token, which is §387's `cur_tok`; or 0 with nothing done, and then
+    /// §363 fast path for ordinary token-list tokens: character tokens outside
+    /// §364 and §381, braces, and non-outer control sequences outside §364.  The result is the token, which is §387's `cur_tok`; or 0 with nothing done, and then
     /// `get_next_slow` does it all.  There is no test of `state`: in a file level `loc` is a buffer index, and those cells of
     /// `toks` are never written, so `t` is 0 there, as at the end of a list; see `NULL_LIST` in toks.rs.
     #[inline(always)]
@@ -169,7 +167,7 @@ impl Tex {
         }
     }
 
-    /// §363 when the leaf has done nothing.  Two `goto restart`s of §379 are most of it, 14 M of the 15 M on the thesis: the end
+    /// §363 fast fallback when the leaf returns 0, handling the two commonest `goto restart` paths of §379: the end
     /// of a list and §381.  After each the leaf is tried again.  A letter from a file is no more than this either.  The result is
     /// as the leaf's; with 0, `get_next_literal` goes on, from the top as `goto restart` does.  No calls and no loop around
     /// this, so no frame: LLVM would keep a dozen fields in registers across a loop, and save them all.  So what would need a call
@@ -1335,8 +1333,8 @@ mod tests {
         Tex::dealloc(t);
     }
 
-    /// Not a gate: a rough figure for the token-list branch, to compare with the 1.36 ns/token of the
-    /// replay in DESIGN.md section 5.  `cargo test --release -p rstex-engine --lib --features timing --
+    /// Micro-benchmark for the token-list branch.  Run with:
+    /// `cargo test --release -p rstex-engine --lib --features timing --
     /// --exact getnext::tests::token_list_speed`.  This file may not use std::time, so `Instant` is not here: the
     /// test only runs the loop, and whoever runs it times the process.
     #[cfg(feature = "timing")]

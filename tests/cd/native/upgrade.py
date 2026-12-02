@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-r"""What a tree's update does to what the cache holds: a tree with one macro changed falls back through a checkpoint and through page records, with nothing stale, and gives what a cold run with the path off gives.  DESIGN section 10, "Versions".
+r"""What a tree's update does to what the cache holds: a tree with one macro changed falls back through a checkpoint and through page records, with nothing stale, and gives what a cold run with the path off gives.
 
     python3 -I tests/cd/native/upgrade.py --engine BIN [--work DIR]
 

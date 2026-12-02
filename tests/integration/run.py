@@ -44,7 +44,7 @@ A build for macOS or Windows comes from another compiler, whose wrap and uniniti
 on that system, line by line, and each of its lines has been read.  A line there replaces the case's line in second_oracle.txt, and "agrees" takes it out.
 
 On Windows the tool goes by what is there: no limit on a file's size, a kill by taskkill, what a crash ends with as the signal it stands for, and the oracle's standard output and standard error have their CRLF taken out,
-which is the one thing DESIGN section 12 has differ there.
+since rstex writes LF on stdout/stderr when redirected.
 
 Nothing that follows from the date is masked: FORCE_SOURCE_DATE=1 makes it equal, and a difference there is a real one.
 """
@@ -90,8 +90,8 @@ SYSTEM_OVERLAY = {"win32": "second_oracle_windows.txt", "darwin": "second_oracle
 TOOL_FILES = ("run.py", "README.md", "known_divergences.txt", "second_oracle.txt", "second_oracle_windows.txt", "second_oracle_macos.txt")
 NEVER_ACCEPTED = {"tool", "tree", "oracle", "format", "mode", "crash", "timeout", "second"}
 
-# PATH and HOME come from the caller, and nothing else that can change a result.  The MKTEX* are there because the port has no mktex* but mktexpk (PORTING
-# section 19): with them at texmf.cnf's values the oracle, on a case that names a missing font or format, runs mktextfm or mktexfmt,
+# PATH and HOME come from the caller, and nothing else that can change a result.  MKTEX* are disabled because rstex omits mktex* other than mktexpk:
+# with them at texmf.cnf's values the oracle, on a case that names a missing font or format, runs mktextfm or mktexfmt,
 # which starts METAFONT, prints on stderr and writes missfont.log.  Checked on the oracle with \font\x=nosuchfontatall.  A case can say
 # otherwise on its second line, "% env: NAME=VALUE ...", with @WORK@ for its scratch tree and @PATH@ for the PATH: so a case of mktexpk
 # keeps its bitmaps in a TEXMFVAR of its own, which each engine has fresh, and they are compared like any other new file.
@@ -151,14 +151,14 @@ MASKS = [
      "recorder_start names its file by the process id until the job has a name, which a run cannot share"),
     # sections 1487 and 1489 of \dump, as tests/trip/run_trip.sh masks them.  Both follow from design, not from the document.
     ("dump-strings", r"^\d+ strings of total length \d+$", "N strings of total length M",
-     "section 1487 of \\dump: no pool file, so the count and total of strings start far lower (PORTING, Known divergences)"),
+     "section 1487 of \\dump: no pool file, so the count and total of strings start lower"),
     ("dump-memory", r"^\d+ memory locations dumped; (current usage is \d+&\d+)$", r"N memory locations dumped; \1",
-     "section 1489 of \\dump: token lists are not in mem (PORTING section 15), so what is dumped of mem is smaller.  The usage is compared: webmem.rs works out WEB's dyn_used"),
+     "section 1489 of \\dump: token lists are not in mem, so what is dumped of mem is smaller.  The usage is compared: webmem.rs works out WEB's dyn_used"),
     # \\tracingstats.  Of "Here is how much of TeX's memory you used" only these three lines differ by design.  The lines on
     # multiletter control sequences, font info, hyphenation exceptions and stack positions are exact, capacities included,
     # and so is the "PDF statistics" block: nothing is known to differ there.
     ("stats-strings", r"^ \d+ strings? out of \d+$", " N strings out of M",
-     "no pool file, so init_str_ptr and what max_strings leaves differ (PORTING, Known divergences)"),
+     "no pool file, so init_str_ptr and what max_strings leaves differ"),
     ("stats-string-chars", r"^ \d+ string characters out of \d+$", " N string characters out of M",
      "the same for pool_ptr and pool_size"),
     ("stats-memory", r"^ \d+ words of memory out of \d+$", " N words of memory out of M",
@@ -209,7 +209,7 @@ FORMAT_MASKS = [(n, re.compile(p), r, why) for n, p, r, why in FORMAT_MASKS]
 # "Output written on NAME (P pages, N bytes)."  N is not masked by a pattern; see output_written().  It stays exact for a
 # file with no compressed stream, apart from the length of the banner in /PTEX.Fullbanner, which is the one item the PDF
 # holds that differs on purpose: the version string above; and the number after startxref, which moves with it.  With a /FlateDecode stream or an object stream N is not
-# comparable, since the port's deflate bytes are not the oracle's (PORTING section 18), so it is masked for such a PDF.
+# comparable, since rstex's deflate bytes differ from pdfTeX's, so it is masked for such a PDF.
 # NAME is as print_file_name gives it: in quotes if it has a space, and a byte that is not printable in ^^ notation, as
 # a run with no -8bit or TCX file has the bytes of UTF-8.  logged_name() makes that the name the file system has.
 OUTPUT_WRITTEN = re.compile(r'^(Output written on ("?)(.*\.pdf)\2 \(\d+ pages?, )(\d+)( bytes\)\.)$')
@@ -1122,7 +1122,7 @@ def text_diff(kind, where, a, b, want_context):
 
 
 def oracle_terminal(data):
-    """The oracle's standard output or standard error: in text mode on Windows, where this engine's has LF as a redirected stream of pdfTeX has it elsewhere.  DESIGN.md section 12."""
+    """Normalizes oracle stdout/stderr CRLF on Windows to LF to match rstex's redirected output."""
     return data.replace(b"\r\n", b"\n") if WINDOWS else data
 
 
@@ -1238,7 +1238,7 @@ def object_key(k):
 
 
 def objects_diff(where, o_path, c_path, want_context):
-    """Object by object on qpdf's decoded view; the port keeps pdfTeX's numbering (PORTING section 18)."""
+    """Object by object on qpdf's decoded view; rstex preserves pdfTeX's object numbering."""
     a, err_a = qpdf_objects(o_path)
     b, err_b = qpdf_objects(c_path)
     if a is None or b is None:

@@ -81,7 +81,7 @@ ENTRY_KEYS = {'id', 'tier', 'source', 'mode', 'fmt', 'main', 'first_line', 'prel
               'trusted', 'l6', 'gate_log', 'compare', 'mirror_dirs', 'excluded', 'notes', 'judge_failure', 'units',
               'log_normalize', 'index_style'}
 DETERMINISM = {'SOURCE_DATE_EPOCH': '1700000000', 'FORCE_SOURCE_DATE': '1', 'TZ': 'UTC', 'LC_ALL': 'C', 'LANG': 'C'}
-# mktex* is off: rstex does not port it (DESIGN section 3), and generating fonts would write outside the work dir.
+# mktex* is off: rstex omits mktex* generators other than mktexpk, and generating fonts would write outside the work dir.
 NO_MKTEX = {'MKTEXTFM': '0', 'MKTEXPK': '0', 'MKTEXMF': '0', 'MKTEXTEX': '0', 'MKTEXFMT': '0'}
 # Nothing from the user's own trees.  A cmr10.tfm that mktextfm dropped in ~/.texlive shadows the distribution's for every later run, with other bytes, and
 # no oracle cache can see that: the closure hash only knows the files a run did read.  These three are empty, always.
@@ -430,7 +430,7 @@ def token_masks(e, opts, oracle_out, cand_out):
 
 
 def private_key(e):
-    """For an entry on the owner's documents, the key of its tokens, from the document itself: DESIGN section 13.  It is hex, and it stays in this process and its children."""
+    """For an entry on private documents, derives its token key from the document itself.  It is hex, and it stays in this process and its children."""
     if not e['id'].startswith(PRIVATE_IDS):
         return None
     main = e.get('main') or e['id']
@@ -563,12 +563,12 @@ def entry_env(e):
     return env
 
 
-# compare --path-on: the candidate has the native diagram path of DESIGN section 10, as a user has it, and not the literal engine.
+# compare --path-on: the candidate runs with the native diagram fast path enabled.
 PATH_ON = False
 
 
 def candidate_env(e, out):
-    """An engine that keeps a cache (the preamble snapshot of DESIGN section 7) gets an empty one per work directory, inside it, which is
+    """An engine that keeps a checkpoint cache gets an empty one per work directory, inside it, which is
     deleted with it.  Otherwise a compare after a first run would judge the restored path while claiming a cold one, and min-of-N in bench
     would quietly become the warm time.  tests/corpus/snapshot/ is where restored runs are judged.  A first run that always writes a checkpoint, whatever its preamble took,
     is what shows that writing one disturbs nothing."""
@@ -870,7 +870,7 @@ def strip_report(log):
     return re.sub(rb'(?m)^\[\[commute [^\n]*\n', b'', log)
 
 
-# The figures of the log's end that the native path honestly changes, with what DESIGN section 10 says of them.  The first three also differ between the oracle and this engine with the path off, by their capacities.
+# End-of-log statistics that legitimately differ under the native diagram path.  The first three also differ between the oracle and this engine with the path off, by their capacities.
 _MASKED_FIGURES = [(re.compile(rb'^ \d+ strings out of \d+$'), b' # strings out of #'),
                    (re.compile(rb'^ \d+ string characters out of \d+$'), b' # string characters out of #'),
                    (re.compile(rb'^ \d+ words of memory out of \d+$'), b' # words of memory out of #'),
@@ -1099,7 +1099,7 @@ def in_this_checkout(p, meta):
     if not root:                                          # an oracle from before this was recorded: the main tree or one of its worktrees
         if not p.startswith(MAIN_ROOT + os.sep):
             return p
-        m = re.match(r'\.claude/worktrees/[^/]+/', p[len(MAIN_ROOT) + 1:])
+        m = re.match(r'worktrees/[^/]+/', p[len(MAIN_ROOT) + 1:])
         root = MAIN_ROOT + (os.sep + m.group().rstrip('/') if m else '')
     if not p.startswith(root + os.sep):
         return p
@@ -1684,7 +1684,7 @@ _STREAM_START = re.compile(rb'>>\s*stream\r?\n')
 def inflate_streams(data):
     """The file with every /FlateDecode stream as its plain bytes and its /Length masked, and the body of a cross-reference stream and the index of an object stream gone,
     since those hold the offsets that a different deflate or an engine's own banner moves.  L6 sets \\pdfcompresslevel=0 first, but 11 packages (pdfx, hyperxmp, ...) set it back, and then the bytes L6 sees are
-    deflate output, which DESIGN section 9 says is not to be compared.  Everything else stays byte for byte."""
+    deflate output, which uses engine-chosen levels and is not compared byte-for-byte.  Everything else stays byte for byte."""
     out, pos = [], 0
     while True:
         m = _STREAM_START.search(data, pos)
@@ -2376,7 +2376,7 @@ def compare_entry(e, opts, mode):
             tokens.update(log_tok)
             judged |= log_judged
         if PATH_ON and not ld and log_stable:
-            # With the path off the statistics are the engine's own, and no one's to compare.  With it on all that DESIGN section 10 does not name is the oracle's.
+            # With the path off the statistics are the engine's own.  With it on, all unmasked statistics must match the oracle.
             sa, sb = log_statistics(raw_a), log_statistics(raw_b)
             if sa != sb:
                 k = next((i for i, (x, y) in enumerate(zip(sa, sb)) if x != y), min(len(sa), len(sb)))
@@ -2604,7 +2604,7 @@ def read_results(run_dir):
     return out
 
 
-# A record of an entry from the owner's private manifests says where it differs and gives a hash, not what the document says: DESIGN section 13.  The record lives under target/, but
+# A record of an entry from private manifests reports only where it differs and a hash, never document text.  The record lives under target/, but
 # it gets read, copied into reports and pasted.  RSTEX_CORPUS_QUOTE_PRIVATE=1 keeps the text, for someone debugging on their own machine; the self-check needs that too.
 PRIVATE_IDS = ('user/', 'local/', 'cd-local/')
 QUOTING = {'a', 'b', 'context', 'box_log', 'first_error', 'class_reason', 'unit', 'notes', 'differing', 'extra_in_candidate', 'missing_in_candidate', 'not_rewritten', 'files', 'why'}
@@ -2834,7 +2834,7 @@ def compare_cmd(args):
 
 
 def smoke_cmd(args):
-    """One line for an agent bringing the engine up: the smoke tier, last pass, PDF and side files, a short timeout, a short report.  Not the gate, and it says so."""
+    """Quick smoke run: smoke tier, last pass, PDF and side files, short timeout, short report (not the full gate)."""
     t0 = time.monotonic()
     args.tier, args.tier_exact, args.source, args.only_failed_last_run = 'smoke', False, None, False
     args.bringup, args.raster, args.box_log, args.quiet = True, 'none', 'never', True
@@ -4104,7 +4104,7 @@ sed -i 's/^LaTeX2e /LaTeX2e! /' "$out/13-hyperref.log"; exit $rc
         top = os.path.join(os.path.realpath(self.root), 'checkouts')
         shutil.rmtree(top, ignore_errors=True)
         main = os.path.join(top, 'main')
-        other, mine = (os.path.join(main, '.claude', 'worktrees', n) for n in ('other', 'mine'))
+        other, mine = (os.path.join(main, 'worktrees', n) for n in ('other', 'mine'))
         os.makedirs(os.path.join(main, 'target', 'shim'))
         with open(os.path.join(main, 'target', 'shim', 'fxshim.sty'), 'w') as f:
             f.write('\\ProvidesPackage{fxshim}\n')
@@ -4649,7 +4649,7 @@ def main():
     p.add_argument('--show-differences', metavar='DIR', help='write what each token covers to DIR, to be read before a line goes on the list; never for a private entry')
     p.add_argument('--no-list', action='store_true', help='read no known_divergences.txt, as for building it: every difference shows')
     p.add_argument('--known-list', metavar='FILE', help='this list in place of known_divergences.txt')
-    p.add_argument('--path-on', action='store_true', help='the native diagram path on, as a user has it, and the statistics of the log judged as DESIGN section 10 says; no L1 or L2.  cd/compare_native.py whole runs this')
+    p.add_argument('--path-on', action='store_true', help='enable the native diagram path and check unmasked log statistics (no L1/L2); used by cd/compare_native.py whole')
     p.add_argument('--retry-oracle-fails', action='store_true')
     p.add_argument('--resume', nargs='?', const='latest', help='continue the latest run, or the named one')
     p.add_argument('--run-id')

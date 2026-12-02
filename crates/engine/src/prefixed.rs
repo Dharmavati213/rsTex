@@ -1,8 +1,8 @@
 //! §1386-1476 Part 49: mode-independent processing.
 //!
 //! `prefixed_command` is one function with all of `@<Assignments@>`, in section order, as tangle has it.
-//! Token lists are section 15 of docs/PORTING.md: §1396, §1404, §1405, §1457, §1466, §1475.  The overflow
-//! sites of section 11 are §1416 and §1417, and `get_node(2*n+1)` in §1426, which no table lists.
+//! Token lists live in `toks` (§1396, §1404, §1405, §1457, §1466, §1475).
+//! 64-bit overflow-checked arithmetic sites are §1416, §1417, and `get_node(2*n+1)` in §1426.
 //! §1402's `\charsubdef` branch is MLTeX, dropped with its primitive.
 //!
 //! DROPPED §1427: a check of constants; capacities are checked at compile time.

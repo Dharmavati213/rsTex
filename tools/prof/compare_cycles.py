@@ -6,7 +6,7 @@
 A round runs A, B and A again, in an order that turns round each round, each under user-mode counters taken from outside the process, as bench.py has them.  What it prints for each document:
 the instructions of one run of each, which are exact; the paired ratio B/A of cycles, as the median over the rounds of B over the A beside it; and that ratio for A over the other A, the control, whose distance from 1 says how far the machine can be trusted today.
 And user-mode faults.  --warm restores a checkpoint: the first run writes it and leaves a seal, and each run after that is proved by RSTEX_CHECKPOINT_TRACE to have restored.  --keep-pdf has each run of B find the PDF its last run left, for the output cache of
-DESIGN.md section 9, and --last has it go on from the last of a chain of page records as well.  A document is only named by its manifest id, and nothing of it is printed.
+reusing streams from the previous PDF, and --last also resumes from the latest page record.  A document is only named by its manifest id, and nothing of it is printed.
 """
 import argparse
 import json

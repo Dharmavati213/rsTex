@@ -133,7 +133,7 @@ impl Tex {
                             if self.count(t) == 1000 {
                                 self.print_scaled(self.height(r));
                             } else {
-                                // PORTING section 11: the product can leave the range, and what prints is not stored.
+                                // Widen to i64: the product can exceed i32 range, and what prints is not stored.
                                 let x = self.x_over_n(self.height(r), 1000);
                                 self.print_scaled(self.held(x as i64 * self.count(t) as i64));
                             }

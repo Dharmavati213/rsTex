@@ -4,10 +4,10 @@
 //! there until `write_stream_length` what would go to the file goes to [`HVars::held`] instead, where the
 //! `/Length` field can be overwritten by the absolute offset WEB remembers.  That asks nothing of the file but
 //! appending, even when `pdf_flush` falls in the middle of the field.  Compressed data waits in
-//! [`HVars::zip_in`] and is deflated in one call by `write_zip(true)`: PORTING section 18, since zlib-rs's output
+//! [`HVars::zip_in`] and is deflated in one call by `write_zip(true)`, since zlib-rs's output
 //! depends on where the pieces begin.  `pdf_gone` stays WEB's own count.
 //!
-//! **Workers**, DESIGN section 9.  Once a document has given `write_zip` more than a little, a stream's bytes go to
+//! **Deflate workers.** Once a document has given `write_zip` more than a little, a stream's bytes go to
 //! [`DeflatePool`] instead of being deflated here, and the file gets a place for what comes back.  From then on `pdf_gone`,
 //! `pdf_offset` and so `obj_offset` do not count those compressed bytes, nor does the chunk list.  Nothing looks at them
 //! but the cross-reference table, so `pdfout_settle` waits for the workers just before it and puts everything right; so
@@ -130,7 +130,7 @@ pub struct HVars {
     zip_in: Vec<u8>,
     /// `writezip.c`'s `c_stream`, kept and reset.
     deflater: Option<Deflater>,
-    /// The stream now being written is a font program: DESIGN section 9's level for it.
+    /// The stream now being written is a font program (uses font-program deflate level).
     fontfile_stream: bool,
     /// `commute`'s: a font program goes in as it is, as next to nothing of its encrypted bytes can be compressed, and the rest needs no big state: `pdfout_small_files`.
     small_files: bool,
@@ -713,7 +713,7 @@ impl Tex {
         self.last_tokens_string
     }
 
-    /// §689.  `q` is an `i64`, and what it returns is its low 32 bits, as the official pdfTeX's `q`, which wraps: PORTING section 11.
+    /// §689.  `q` is an `i64`, returning its low 32 bits as official pdfTeX wraps.
     pub fn divide_scaled(&mut self, s: i32, m: i32, dd: i32) -> i32 {
         let (mut s, mut m) = (s, m);
         let mut sign = 1;
@@ -768,7 +768,7 @@ impl Tex {
         self.pdfout_round_xn_over_d(x, n, d)
     }
 
-    /// §689.  `t`, `u`, `v` are `i64`: PORTING section 11.
+    /// §689.  `t`, `u`, `v` are `i64`.
     #[cold]
     #[inline(never)]
     fn pdfout_round_xn_over_d(&mut self, x: i32, n: i32, d: i32) -> i32 {
@@ -1441,14 +1441,14 @@ impl Tex {
 
     // ---- Helpers. ----
 
-    /// `pdf_buf[k]`: PORTING section 20.
+    /// `pdf_buf[k]`.
     #[inline(always)]
     pub fn pdfout_buf_at(&self, k: i32) -> i32 {
         if self.pdf_buf_is_os { self.pdf_os_buf.at(k) } else { self.pdf_op_buf.at(k) }
     }
 
-    /// The stream begun next holds a font program, which `write_zip` deflates at the level for those (DESIGN
-    /// section 9).  For `writefont.c`'s `write_fontfile`, just before its `pdf_begin_stream`.
+    /// Marks the next stream as a font program so `write_zip` uses the font deflate level.
+    /// Called by `write_fontfile` just before `pdf_begin_stream`.
     pub fn pdfout_next_stream_is_fontfile(&mut self) {
         self.host.hv.pdfout.fontfile_stream = true;
     }
@@ -1647,7 +1647,7 @@ impl Tex {
         self.host.hv.pdfout.fontfile_stream = false;
     }
 
-    /// External: writezip.c, with the whole stream deflated at the end: PORTING section 18.  As in the C,
+    /// External: writezip.c, deflating the whole stream at once.  As in the C,
     /// `pdf_gone` and `pdf_last_byte` follow the bytes that came out, and `pdf_stream_length` is their number.
     pub fn write_zip(&mut self, finish: bool) {
         // deflateInit refuses a level above 9, at the first call for the stream, and the level stays in a stream.
@@ -1658,7 +1658,7 @@ impl Tex {
         z.zip_in.extend_from_slice(self.pdf_op_buf.range(0, self.pdf_ptr));
         if finish {
             let stream = if z.fontfile_stream { Stream::FontFile } else { Stream::Content };
-            // Any level above 0 gives DESIGN section 9's level, and we are here because pdf_begin_stream saw one.
+            // Any level above 0 selects the configured deflate level, and we are here because pdf_begin_stream saw one.
             let level = level_for(1, stream).expect("compressing");
             if z.precompressed.is_some() {
                 if !z.zip_in.is_empty() || z.small_files || z.fontfile_stream {
@@ -2635,7 +2635,7 @@ mod tests {
         }
     }
 
-    /// PORTING section 18: one deflate of the whole stream, so the bytes do not depend on the flushes.
+    /// Deflates the whole stream at once so output bytes do not depend on flush boundaries.
     #[test]
     fn compressed_bytes_do_not_depend_on_where_the_flushes_fell() {
         let data: Vec<u8> = (0..60000u32).map(|i| b"BT /F1 9.9626 Tf 72 720 Td ET\n"[(i % 30) as usize] ^ ((i >> 11) as u8 & 1)).collect();
@@ -2792,7 +2792,7 @@ mod tests {
         Tex::dealloc(t);
     }
 
-    /// DESIGN section 9: a font program goes at the level for those, and only the stream that asked.
+    /// Marks the current stream as a font program so it uses the font deflate level.
     #[test]
     fn a_fontfile_stream_has_its_own_level() {
         let t = pdf_machine();

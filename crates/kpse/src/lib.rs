@@ -1,4 +1,4 @@
-//! A subset of kpathsea: `texmf.cnf`, `ls-R`, search paths, `kpse_find_file` (DESIGN.md sections 6, 12).
+//! A subset of kpathsea: `texmf.cnf`, `ls-R`, search paths, `kpse_find_file`.
 //!
 //! The specification is `refs/pinned-c/texk/kpathsea/`, and the oracle is `kpsewhich` itself:
 //! `tests/oracle/kpse_compare.py` compares the two over tens of thousands of names.  The modules map onto
@@ -104,7 +104,7 @@ pub struct Config {
     /// The tree; `None` finds it, see [`discover`].
     pub tree: Option<Tree>,
     /// Whether a lookup in the databases falls back to a case-insensitive match of the last component,
-    /// if `texmf_casefold_search` allows it (DESIGN.md section 12).  kpathsea does this only on the disk, so
+    /// if `texmf_casefold_search` allows it.  kpathsea does this only on the disk, so
     /// it is for macOS, whose file system is usually case-insensitive while `ls-R` is not.  Windows
     /// compares in one case throughout.  It costs a run nothing: a LaTeX run misses the databases every time, so the table for it is in the index, and a miss takes one look there.
     pub db_casefold: bool,
@@ -854,7 +854,7 @@ pub fn init_prog(prefix: &[u8], dpi: u32, mode: Option<&[u8]>) {
     with_global(|k| k.init_prog(prefix, dpi, mode))
 }
 
-/// The search path of a format: for a checkpoint's key, as DESIGN.md section 7 asks.
+/// The expanded search path of a format, included in checkpoint keys.
 pub fn format_path(format: i32) -> Option<Vec<u8>> {
     with_global(|k| k.format_path(format))
 }
