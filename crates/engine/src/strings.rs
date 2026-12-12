@@ -3,18 +3,13 @@
 //! There is no pool file: §51's `loadpoolstrings` becomes the table `WELL_KNOWN_STRINGS` in access.rs.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
-#![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
+#![allow(non_snake_case, unused_mut, unused_imports)]
 
 use crate::access::*;
 use crate::consts::*;
 use crate::host::*;
 use crate::raw::*;
 use crate::state::*;
-
-crate::pod_struct! {
-    /// POD state private to this module.  Add fields here, not to state.rs.
-    pub struct Vars {}
-}
 
 /// Non-POD state private to this module, in `self.host`.  Rarely needed.
 ///
@@ -108,20 +103,6 @@ impl Tex {
     pub fn strings_index_next(&self, s: i32) -> i32 {
         let hv = &self.host.hv.strings;
         hv.index_prev[(s - hv.index_base) as usize]
-    }
-
-    /// §45
-    pub fn str_eq_buf(&mut self, s: i32, k: i32) -> bool {
-        let mut k = k;
-        let mut j = self.str_start[s];
-        while j < self.str_start[s + 1] {
-            if self.str_pool.at(j) != self.buffer.at(k) {
-                return false;
-            }
-            j += 1;
-            k += 1;
-        }
-        true
     }
 
     /// §46

@@ -34,7 +34,7 @@
 //! The feature `slow_capture` compiles the calls out, for differential testing: the literal code runs alone.  `RSTEX_NO_SHARE` leaves out only the handing on, by setting `any_user_outer`, with no test on the way here.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
-#![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
+#![allow(non_snake_case, unused_mut, unused_imports)]
 
 use crate::access::*;
 use crate::consts::*;
@@ -150,11 +150,11 @@ impl Tex {
     fn scan_group<const OUTER: bool>(&self, mut i: i32, mut u: i32, par: i32) -> (i32, i32) {
         loop {
             let t = self.toks[i];
-            if t >= CS_TOKEN_FLAG {
+            if ((t - PLAIN_CHARS) as u32) < (CS_TOKEN_FLAG - PLAIN_CHARS) as u32 {
+            } else if t >= CS_TOKEN_FLAG {
                 if self.cs_stops::<OUTER>(t, par) {
                     break;
                 }
-            } else if t >= PLAIN_CHARS {
             } else if t < RIGHT_BRACE_LIMIT {
                 if t >= LEFT_BRACE_LIMIT {
                     if u == 1 {
@@ -181,12 +181,12 @@ impl Tex {
         let bail = if macro_def { 1 << OUT_PARAM | 1 << MAC_PARAM | 1 << 15 } else { 1u32 << OUT_PARAM | 1 << 15 };
         loop {
             let t = self.toks[i];
-            if t > CS_TOKEN_FLAG {
+            if ((t - PLAIN_CHARS) as u32) < (CS_TOKEN_FLAG - PLAIN_CHARS) as u32 {
+            } else if t > CS_TOKEN_FLAG {
                 let c = self.eq_type(t - CS_TOKEN_FLAG);
                 if c >= (if XPAND { MAX_COMMAND + 1 } else { OUTER_CALL }) || (macro_def && c == MAC_PARAM) {
                     break;
                 }
-            } else if t >= PLAIN_CHARS && t < CS_TOKEN_FLAG {
             } else if t < RIGHT_BRACE_LIMIT {
                 if t >= LEFT_BRACE_LIMIT {
                     if u == 1 {
@@ -198,7 +198,7 @@ impl Tex {
                 } else {
                     break;
                 }
-            } else if (bail >> (t >> 8)) & 1 != 0 {
+            } else if t == CS_TOKEN_FLAG || (bail >> (t >> 8)) & 1 != 0 {
                 break;
             }
             i += 1;
@@ -395,7 +395,11 @@ impl Tex {
     /// §419 and §425 for a parameter without a delimiter.  The builder is empty.  `self.state()` is `token_list`.
     #[inline]
     pub fn capture_undelimited(&mut self, n: i32) -> i32 {
-        if self.any_user_outer() { self.capture_undelimited_as::<true>(n) } else { self.capture_undelimited_as::<false>(n) }
+        if self.any_user_outer() {
+            self.capture_undelimited_as::<true>(n)
+        } else {
+            self.capture_undelimited_as::<false>(n)
+        }
     }
 
     /// `capture_undelimited` for the first pass of `macro_call`: in line there for no user `\outer`, as in LaTeX, and with the other form a call.
@@ -488,10 +492,141 @@ impl Tex {
         0
     }
 
+    /// Whether skipping `len` tokens in place is guaranteed clear of `main_memory` (so the oracle would not OOM on them).
+    #[inline(always)]
+    fn skip_has_room(&self, len: i64) -> bool {
+        self.tb_ptr as i64 + len + 2 <= self.tb_limit as i64 || self.web_room_for(len + 2)
+    }
+
+    /// Skips an undelimited unused argument in place for combinator macros (`\@firstoftwo`, `\@secondoftwo`, `\@gobble`, ...),
+    /// storing `NULL` in `pstack[n]` without allocating a token list.  Returns `CAPTURE_DONE` on success or `0` to fall back.
+    /// Out of line so it does not bloat `macro_call`'s code size or register pressure.
+    #[inline(never)]
+    pub fn capture_skip_undelimited(&mut self, n: i32) -> i32 {
+        if self.v_webmem.fine != 0 {
+            return 0;
+        }
+        if self.any_user_outer() {
+            self.capture_skip_undelimited_outer(n)
+        } else {
+            self.capture_skip_undelimited_as::<false>(n)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn capture_skip_undelimited_outer(&mut self, n: i32) -> i32 {
+        self.capture_skip_undelimited_as::<true>(n)
+    }
+
+    #[inline(always)]
+    fn capture_skip_undelimited_as<const OUTER: bool>(&mut self, n: i32) -> i32 {
+        let mut i = self.loc();
+        let mut t = self.toks[i];
+        loop {
+            if t == SPACE_TOKEN {
+                i += 1;
+            } else if t == 0 {
+                self.set_loc(i);
+                self.end_token_list();
+                if self.state() != TOKEN_LIST {
+                    return 0;
+                }
+                i = self.loc();
+            } else {
+                break;
+            }
+            t = self.toks[i];
+        }
+        let a = self.align_state;
+        let par = self.capture_par();
+        if t >= RIGHT_BRACE_LIMIT {
+            let passes = if t >= CS_TOKEN_FLAG { !self.cs_stops::<OUTER>(t, par) } else { !is_out_param(t) };
+            if passes && a != 0 {
+                if self.skip_has_room(1) {
+                    self.pstack[n] = NULL;
+                    self.set_loc(i + 1);
+                    self.cur_tok = t;
+                    return CAPTURE_DONE;
+                }
+            } else if a != 0 && is_out_param(t) {
+                if let Some(p) = self.capture_param(t) {
+                    if p != NULL && self.toks[p + 2] == 0 {
+                        let f = self.toks[p + 1];
+                        let f_passes = if f >= CS_TOKEN_FLAG {
+                            !self.cs_stops::<OUTER>(f, par)
+                        } else {
+                            f >= RIGHT_BRACE_LIMIT && f != SPACE_TOKEN && !is_out_param(f)
+                        };
+                        if f_passes && self.skip_has_room(1) {
+                            self.pstack[n] = NULL;
+                            self.set_loc(i + 1);
+                            self.cur_tok = f;
+                            return CAPTURE_DONE;
+                        }
+                    }
+                }
+            }
+        } else if is_left_brace(t) && a >= 0 {
+            let t1 = self.toks[i + 1];
+            if !OUTER && is_out_param(t1) && is_right_brace(self.toks[i + 2]) {
+                if let Some(p) = self.capture_param(t1) {
+                    let need = if par != 0 { ARG_CLEAN | ARG_NOPAR } else { ARG_CLEAN };
+                    if p == NULL || (self.toks[p] & (need | 0xC0) == need && self.skip_has_room(64)) {
+                        self.pstack[n] = NULL;
+                        let e = self.toks[i + 2];
+                        self.set_loc(i + 3);
+                        self.cur_tok = e;
+                        return CAPTURE_DONE;
+                    }
+                }
+            }
+            let (mut j, mut u) = self.scan_group::<OUTER>(i + 1, 1, par);
+            let mut len = (j - (i + 1)) as i64;
+            let e = self.toks[j];
+            if is_right_brace(e) {
+                if self.skip_has_room(len) {
+                    self.pstack[n] = NULL;
+                    self.set_loc(j + 1);
+                    self.cur_tok = e;
+                    return CAPTURE_DONE;
+                }
+            } else if is_out_param(e) {
+                loop {
+                    let Some(p) = self.capture_param(self.toks[j]) else { break };
+                    let (pe, v) = self.scan_group::<OUTER>(p + 1, u, par);
+                    if self.toks[pe] != 0 {
+                        break;
+                    }
+                    len += (pe - (p + 1)) as i64;
+                    let (next, w) = self.scan_group::<OUTER>(j + 1, v, par);
+                    len += (next - (j + 1)) as i64;
+                    j = next;
+                    u = w;
+                    let e2 = self.toks[j];
+                    if is_right_brace(e2) {
+                        if self.skip_has_room(len) {
+                            self.pstack[n] = NULL;
+                            self.set_loc(j + 1);
+                            self.cur_tok = e2;
+                            return CAPTURE_DONE;
+                        }
+                        break;
+                    }
+                    if !is_out_param(e2) {
+                        break;
+                    }
+                }
+            }
+        }
+        self.set_loc(i);
+        0
+    }
+
     /// §419 for an undelimited parameter whose argument is the `#k` at `i`, `\b#1`, when the argument of `#k` is one token that the single-token case above
     /// would take if it came straight from the list.  The literal loop starts §381's level, reads the token from it, and leaves the level, exhausted, to the
-    /// next read or §416 to end.  Here there is no level, and the argument gets a block of its own, from the free list that `tb_commit` would take it from,
-    /// and not marked, as `tb_commit` leaves it: the heap is the literal loop's.  `capture_param` says that the level would not have raised `max_in_stack`,
+    /// next read or §416 to end.  Here there is no level, and the argument shares `p` via a refcount bump when `!OUTER && arg_shareable`, or gets a block
+    /// off the class-1 free list as `tb_commit` would.  `capture_param` says that the level would not have raised `max_in_stack`,
     /// and the caller that `align_state` is not 0, so neither §321's overflow nor §364 could have come of the level or the token.
     #[inline(never)]
     fn capture_param_one<const OUTER: bool>(&mut self, n: i32, i: i32, t: i32, par: i32) -> i32 {
@@ -501,9 +636,9 @@ impl Tex {
         // The literal loop's `tb_push` and `tb_commit` can call `webmem.rs` only at the builder's limit and when the class-1 free list is empty, and
         // then with the token on the builder, where `web_coarse_room` and `web_sync` count it, and so the limits and the peak.  A new block taken here
         // would have `web_try_bump` ask without it, one cell lower, and a peak that is not raised again shows in a format and in §667's "still
-        // untouched".  So the block here is only ever the head of that free list, which is `tb_commit`'s, and otherwise the literal loop reads the
-        // token.  In `webmem.rs`'s fine mode the free lists are emptied at each sync, so near a full memory any stop is the literal loop's.
-        if (self.tracing_macros() > 0 && self.tracing_stack_levels() > 0) || self.tok_free[1] == 0 || self.tb_ptr >= self.tb_limit {
+        // untouched".  So the block here is either a refcount-shared clean block or the head of that free list, and otherwise the literal loop reads the
+        // token.  In `webmem.rs`'s fine mode `OUTER` is true and the free lists are emptied at each sync, so near a full memory any stop is the literal loop's.
+        if (self.tracing_macros() > 0 && self.tracing_stack_levels() > 0) || self.tb_ptr >= self.tb_limit {
             self.set_loc(i);
             return 0;
         }
@@ -513,14 +648,23 @@ impl Tex {
                 // `capture_undelimited_as`'s test of a token from the list, which has its tests for a brace and a space before it there.
                 let passes = if f >= CS_TOKEN_FLAG { !self.cs_stops::<OUTER>(f, par) } else { f >= RIGHT_BRACE_LIMIT && f != SPACE_TOKEN && !is_out_param(f) };
                 if passes {
-                    let q = self.tok_try_alloc(1);
-                    if q != 0 {
-                        self.toks[q + 1] = f;
-                        self.toks[q + 2] = 0;
-                        self.pstack[n] = q;
+                    if !OUTER && self.arg_shareable(p, par) {
+                        self.toks[p] += 256;
+                        self.pstack[n] = p;
                         self.set_loc(i + 1);
                         self.cur_tok = f;
                         return CAPTURE_DONE;
+                    }
+                    if self.tok_free[1] != 0 {
+                        let q = self.tok_try_alloc(1);
+                        if q != 0 {
+                            self.toks[q + 1] = f;
+                            self.toks[q + 2] = 0;
+                            self.pstack[n] = q;
+                            self.set_loc(i + 1);
+                            self.cur_tok = f;
+                            return CAPTURE_DONE;
+                        }
                     }
                 }
             }
@@ -659,11 +803,11 @@ impl Tex {
                 i += f;
                 continue;
             }
-            if t >= CS_TOKEN_FLAG {
+            if ((t - PLAIN_CHARS) as u32) < (CS_TOKEN_FLAG - PLAIN_CHARS) as u32 {
+            } else if t >= CS_TOKEN_FLAG {
                 if self.cs_stops::<OUTER>(t, par) {
                     break 0;
                 }
-            } else if t >= PLAIN_CHARS {
             } else if t < RIGHT_BRACE_LIMIT {
                 if !is_left_brace(t) {
                     break 0;
@@ -791,6 +935,25 @@ impl Tex {
             }
             let Some(p) = self.capture_param(t) else { break };
             let (j, v) = self.scan_top::<OUTER>(p + 1, *r, par, m);
+            if !OUTER
+                && v == 0
+                && self.toks[j] == 0
+                && self.tb_ptr == mark
+                && self.toks[i + 1] == self.toks[*r]
+                && (*m != 1 || j == p + 1 || self.toks[j - 1] >= RIGHT_BRACE_LIMIT)
+            {
+                let k = self.capture_whole_delimiter::<false>(*r, i + 1);
+                if k > 0 && self.arg_shareable(p, par) {
+                    if p != NULL {
+                        self.toks[p] += 256;
+                    }
+                    self.pstack[n] = p;
+                    self.set_loc(i + 1 + k);
+                    self.cur_tok = self.toks[i + k];
+                    *r += k;
+                    return CAPTURE_DONE;
+                }
+            }
             self.capture_push_param(i, p, j);
             u = v;
             i += 1;
@@ -839,7 +1002,7 @@ impl Tex {
             let x = self.toks[i];
             if x > CS_TOKEN_FLAG {
                 let c = self.eq_type(x - CS_TOKEN_FLAG);
-                if c == MAC_PARAM || c >= OUTER_CALL {
+                if c >= OUTER_CALL || c == MAC_PARAM {
                     break;
                 }
                 self.capture_push_one(x, i + 1);
@@ -873,10 +1036,22 @@ impl Tex {
     /// §520's loop.  A character token needs no table, and a brace only moves `align_state`.  True if it has read the `\fi` or `\else` that ends the text,
     /// as `get_next` would have, for §520's `goto done`.  `cs_token_flag` alone has the meaning of `eqtb[0]`, which is nothing to this loop.
     pub fn capture_skip(&mut self, l: &mut i32) -> bool {
-        let mut a = self.align_state;
-        if a == 0 {
+        if self.align_state == 0 {
             return false;
         }
+        if !self.cs_bits_valid {
+            self.cs_skip_calls = self.cs_skip_calls.wrapping_add(1);
+            if self.cs_skip_calls < 256 {
+                return self.capture_skip_inner::<false>(l);
+            }
+            self.eq_flags_rebuild();
+        }
+        self.capture_skip_inner::<true>(l)
+    }
+
+    #[inline(always)]
+    fn capture_skip_inner<const USE_BITS: bool>(&mut self, l: &mut i32) -> bool {
+        let mut a = self.align_state;
         let mut done = false;
         let mut n = *l;
         let mut i = self.loc();
@@ -884,29 +1059,31 @@ impl Tex {
         let (mut p, mut back) = (0, 0);
         loop {
             let t = self.toks[i];
-            if t >= CS_TOKEN_FLAG {
+            if ((t - PLAIN_CHARS) as u32) < (CS_TOKEN_FLAG - PLAIN_CHARS) as u32 {
+            } else if t >= CS_TOKEN_FLAG {
                 let cs = t - CS_TOKEN_FLAG;
-                let c = self.eq_type(cs);
-                if c >= IF_TEST {
-                    if c == IF_TEST {
-                        n += 1;
-                    } else if c == FI_OR_ELSE {
-                        if n == 0 {
-                            self.cur_cs = cs;
-                            self.cur_cmd = c;
-                            self.cur_chr = self.equiv(cs);
-                            done = true;
-                            i += 1;
+                if !USE_BITS || self.cs_flag_if_or_outer(cs) {
+                    let c = self.eq_type(cs);
+                    if c >= IF_TEST {
+                        if c == IF_TEST {
+                            n += 1;
+                        } else if c == FI_OR_ELSE {
+                            if n == 0 {
+                                self.cur_cs = cs;
+                                self.cur_cmd = c;
+                                self.cur_chr = self.equiv(cs);
+                                done = true;
+                                i += 1;
+                                break;
+                            }
+                            if self.equiv(cs) == FI_CODE {
+                                n -= 1;
+                            }
+                        } else if c >= OUTER_CALL {
                             break;
                         }
-                        if self.equiv(cs) == FI_CODE {
-                            n -= 1;
-                        }
-                    } else if c >= OUTER_CALL {
-                        break;
                     }
                 }
-            } else if t >= PLAIN_CHARS {
             } else if t < RIGHT_BRACE_LIMIT {
                 if t >= LEFT_BRACE_TOKEN {
                     a += if t < LEFT_BRACE_LIMIT { 1 } else { -1 };

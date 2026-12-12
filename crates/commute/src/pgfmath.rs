@@ -1,74 +1,39 @@
-//! TeX's arithmetic on dimensions and the pgfmath and PGF macros tikz-cd's geometry goes through, in scaled points.
-//!
-//! The picture's box feeds line breaking, so it has to equal what the macros compute, and they truncate at every step.
-//! So the arithmetic here is theirs, in their order, with the macro named where it is not obvious.  A decimal in a macro
-//! is what TeX reads of it ([`dec`]); `\pgf@sys@tonumber` followed by a dimension is [`mul`], since `print_scaled` prints
-//! what reads back as the same value.  All integers: the same on every platform.
+//! TeX/PGF scaled-point arithmetic matching pgfmath truncation bit-for-bit.
 
-/// A dimension in scaled points.  TeX holds these in 32 bits; 64 keeps products from overflowing and a value outside
-/// TeX's range is the caller's to refuse.
 pub(crate) type Sp = i64;
-
 pub(crate) const PT: Sp = 65536;
-
-/// A point, `(\pgf@x, \pgf@y)`.
 pub(crate) type Xy = (Sp, Sp);
-
-/// TeX's `\maxdimen`.
 pub(crate) const MAX_DIMEN: Sp = 0x3fff_ffff;
+const LIMIT: Sp = 1 << 46;
+const POINT_ONE: Sp = dec(b".1");
+const SMALL: Sp = dec(b"0.00002");
+const NEAR_ZERO: Sp = dec(b"0.001");
 
-/// §102 `round_decimals`, of digits as text; TeX keeps 17.
 const fn round_decimals(d: &[u8]) -> Sp {
-    let mut k = if d.len() < 17 { d.len() } else { 17 };
-    let mut a: Sp = 0;
-    while k > 0 {
-        k -= 1;
-        a = (a + (d[k] - b'0') as Sp * 131072) / 10;
-    }
+    let (mut k, mut a) = (if d.len() < 17 { d.len() } else { 17 }, 0 as Sp);
+    while k > 0 { k -= 1; a = (a + (d[k] - b'0') as Sp * 131072) / 10; }
     (a + 1) / 2
 }
 
-/// A decimal as TeX reads it: `0.3915`, `-.5`, `12`.
 pub(crate) const fn dec(s: &[u8]) -> Sp {
-    let (mut i, mut neg) = (0, false);
-    if s[0] == b'-' {
-        neg = true;
-        i = 1;
-    }
+    let (mut i, neg) = if s[0] == b'-' { (1, true) } else { (0, false) };
     let mut int: Sp = 0;
-    while i < s.len() && s[i] != b'.' {
-        int = int * 10 + (s[i] - b'0') as Sp;
-        i += 1;
-    }
-    let mut digits = [0u8; 17];
-    let mut n = 0;
+    while i < s.len() && s[i] != b'.' { int = int * 10 + (s[i] - b'0') as Sp; i += 1; }
+    let (mut digits, mut n) = ([0u8; 17], 0);
     i += 1;
-    while i < s.len() && n < 17 {
-        digits[n] = s[i];
-        n += 1;
-        i += 1;
-    }
-    let mut k = n;
-    let mut a: Sp = 0;
-    while k > 0 {
-        k -= 1;
-        a = (a + (digits[k] - b'0') as Sp * 131072) / 10;
-    }
+    while i < s.len() && n < 17 { digits[n] = s[i]; n += 1; i += 1; }
+    let (mut k, mut a) = (n, 0 as Sp);
+    while k > 0 { k -= 1; a = (a + (digits[k] - b'0') as Sp * 131072) / 10; }
     let v = int * PT + (a + 1) / 2;
     if neg { -v } else { v }
 }
 
-/// §107 `xn_over_d` for what is needed here: the quotient of the magnitudes, with the sign of `x`.
 #[inline]
 fn xn_over_d(x: Sp, n: Sp, d: Sp) -> Sp {
     let q = x.abs().wrapping_mul(n) / d;
     if x < 0 { -q } else { q }
 }
 
-/// What a product may reach.  TeX stops long before; here an absurd input has only to not panic.
-const LIMIT: Sp = 1 << 46;
-
-/// `<f>\dimen` (§453): `f` is the coefficient as a scaled value, its sign applied last.
 #[inline]
 pub(crate) fn mul(f: Sp, v: Sp) -> Sp {
     let a = f.abs();
@@ -76,33 +41,21 @@ pub(crate) fn mul(f: Sp, v: Sp) -> Sp {
     (if f < 0 { r.wrapping_neg() } else { r }).clamp(-LIMIT, LIMIT)
 }
 
-/// `.5\dimen`.
 #[inline]
-pub(crate) fn half(v: Sp) -> Sp {
-    v / 2
-}
+pub(crate) fn half(v: Sp) -> Sp { v / 2 }
 
-/// The digits `print_scaled` prints after the point of a nonnegative value (§103), at least one.
 fn frac_digits(v: Sp, out: &mut [u8; 6]) -> usize {
-    let mut s = 10 * (v % PT) + 5;
-    let mut delta = 10;
-    let mut n = 0;
+    let (mut s, mut delta, mut n) = (10 * (v % PT) + 5, 10, 0);
     loop {
-        if delta > PT {
-            s += 0o100000 - 50000;
-        }
+        if delta > PT { s += 0o100000 - 50000; }
         out[n] = b'0' + (s / PT) as u8;
         n += 1;
         s = 10 * (s % PT);
         delta *= 10;
-        if s <= delta {
-            return n;
-        }
+        if s <= delta { return n; }
     }
 }
 
-/// `\pgfmath@multiply@thousand` of a nonnegative value, "lossless" on its printed digits: `\pgf@temp` with `000` behind it,
-/// the point moved three places.
 fn times_thousand(v: Sp) -> Sp {
     let mut d = [b'0'; 6];
     let n = frac_digits(v, &mut d);
@@ -113,99 +66,53 @@ fn times_thousand(v: Sp) -> Sp {
 }
 
 thread_local! {
-    /// `\pgfmathreciprocal@` met a number so small that TeX has no dimension for the answer.
     static TOO_LARGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Whether that has happened since the last call.  Real PGF stops there with `Dimension too large`, so what comes of it is another log, and from there on other numbers.
-pub(crate) fn take_too_large() -> bool {
-    TOO_LARGE.with(|f| f.replace(false))
-}
+pub(crate) fn take_too_large() -> bool { TOO_LARGE.with(|f| f.replace(false)) }
 
-/// `\pgfmathreciprocal@`.  The caller has made sure the value is not zero.
 pub(crate) fn reciprocal(v: Sp) -> Sp {
-    let neg = v < 0;
-    let a = v.abs();
+    let (neg, a) = (v < 0, v.abs());
     let int = a >> 16;
     let mut d = [b'0'; 6];
     frac_digits(a, &mut d);
     let five = d[..5].iter().fold(0, |t, &c| t * 10 + Sp::from(c - b'0'));
     let sign = if neg { -1 } else { 1 };
-    if five == 0 {
-        return PT / (sign * int);
-    }
+    if five == 0 { return PT / (sign * int); }
     if int <= 100 || neg {
-        let c = sign * (int * 100_000 + five);
-        let q = 1_000_000_000 / c;
+        let q = 1_000_000_000 / (sign * (int * 100_000 + five));
         let p = q / 10_000;
-        if p.abs() >= 16384 {
-            TOO_LARGE.with(|f| f.set(true));
-        }
+        if p.abs() >= 16384 { TOO_LARGE.with(|f| f.set(true)); }
         let mut y = (q - p * 10_000) * PT;
-        for _ in 0..4 {
-            y = mul(POINT_ONE, y);
-        }
+        for _ in 0..4 { y = mul(POINT_ONE, y); }
         p * PT + y
     } else {
-        let c = int * 1000 + d[..3].iter().fold(0, |t, &c| t * 10 + Sp::from(c - b'0'));
-        let q = 1_000_000_000 / c;
+        let q = 1_000_000_000 / (int * 1000 + d[..3].iter().fold(0, |t, &c| t * 10 + Sp::from(c - b'0')));
         let p = q / 10_000;
-        let y = (q - p * 10_000) * PT;
-        p * PT + y / 1_000_000
+        p * PT + (q - p * 10_000) * PT / 1_000_000
     }
 }
 
-const POINT_ONE: Sp = dec(b".1");
-const SMALL: Sp = dec(b"0.00002");
-
-/// The text `\pgfmathdivide@@` builds up: an integer part and digits behind the point.
-struct Quotient {
-    int: Sp,
-    digits: [u8; 17],
-    n: usize,
-    period: bool,
-}
+struct Quotient { int: Sp, digits: [u8; 17], n: usize, period: bool }
 
 impl Quotient {
-    fn value(&self) -> Sp {
-        self.int * PT + round_decimals(&self.digits[..self.n])
-    }
+    fn value(&self) -> Sp { self.int * PT + round_decimals(&self.digits[..self.n]) }
 
-    fn push(&mut self, v: Sp) {
-        let mut t = [0u8; 20];
-        let mut k = 0;
-        let mut x = v;
-        loop {
-            t[k] = (x % 10) as u8;
-            x /= 10;
-            k += 1;
-            if x == 0 {
-                break;
-            }
-        }
+    fn push(&mut self, mut x: Sp) {
+        let (mut t, mut k) = ([0u8; 20], 0);
+        loop { t[k] = (x % 10) as u8; x /= 10; k += 1; if x == 0 { break; } }
         for i in (0..k).rev() {
-            if self.period {
-                self.int = self.int * 10 + Sp::from(t[i]);
-            } else if self.n < self.digits.len() {
-                self.digits[self.n] = b'0' + t[i];
-                self.n += 1;
-            }
+            if self.period { self.int = self.int * 10 + Sp::from(t[i]); }
+            else if self.n < self.digits.len() { self.digits[self.n] = b'0' + t[i]; self.n += 1; }
         }
     }
 
-    /// `\pgfmathdivide@advance@last@digit`.
     fn advance_last_digit(&mut self) {
         let step = match self.n {
-            0 => PT,
-            1 => POINT_ONE,
-            2 => dec(b"0.01"),
-            3 => dec(b"0.001"),
-            4 => dec(b"0.0001"),
-            _ => dec(b"0.00001"),
+            0 => PT, 1 => POINT_ONE, 2 => dec(b"0.01"), 3 => dec(b"0.001"), 4 => dec(b"0.0001"), _ => dec(b"0.00001"),
         };
         let v = self.value() + step;
-        self.int = v >> 16;
-        self.n = 0;
+        self.int = v >> 16; self.n = 0;
         if v & 0xffff != 0 {
             let mut d = [b'0'; 6];
             let n = frac_digits(v, &mut d);
@@ -215,7 +122,6 @@ impl Quotient {
     }
 }
 
-/// `\pgfmathdivide@dimenbyten`: the point of the printed value moved one place.
 fn dimen_by_ten(v: Sp) -> Sp {
     let int = v >> 16;
     let mut d = [b'0'; 6];
@@ -226,14 +132,9 @@ fn dimen_by_ten(v: Sp) -> Sp {
     (int / 10) * PT + round_decimals(&t[..=n])
 }
 
-/// `\pgfmathdivide@`.  `None` for a zero divisor, an error in pgfmath.
 pub(crate) fn divide(x0: Sp, y0: Sp) -> Option<Sp> {
-    if y0 == 0 {
-        return None;
-    }
-    if y0.abs() & 0xffff == 0 {
-        return Some(x0 / (y0 / PT));
-    }
+    if y0 == 0 { return None; }
+    if y0.abs() & 0xffff == 0 { return Some(x0 / (y0 / PT)); }
     let neg = (x0 < 0) != (y0 < 0);
     let (mut x, mut y) = (x0.abs(), y0.abs());
     let r = if y < PT {
@@ -244,21 +145,13 @@ pub(crate) fn divide(x0: Sp, y0: Sp) -> Option<Sp> {
             if y > x {
                 q.period = false;
                 y = dimen_by_ten(y);
-                if y > x {
-                    q.push(0);
-                }
+                if y > x { q.push(0); }
             } else {
                 let mut a = x / y;
                 x -= a * y;
                 let mut emit = true;
-                if !q.period && a > 9 {
-                    q.advance_last_digit();
-                    a -= 10;
-                    emit = a != 0;
-                }
-                if emit {
-                    q.push(a);
-                }
+                if !q.period && a > 9 { q.advance_last_digit(); a -= 10; emit = a != 0; }
+                if emit { q.push(a); }
             }
         }
         q.value()
@@ -266,95 +159,49 @@ pub(crate) fn divide(x0: Sp, y0: Sp) -> Option<Sp> {
     Some(if neg { -r } else { r })
 }
 
-/// `\pgfmath@table@lookup` in the table of arctangents.
 fn atan_lookup(v: Sp) -> Sp {
     let i = (v >> 16) as usize;
     let a = Sp::from(ATAN[i.min(1000)]);
     if i + 1 < 1001 { a + mul(v & 0xffff, Sp::from(ATAN[i + 1]) - a) } else { a }
 }
 
-/// `\pgfmathatan@`.
 pub(crate) fn atan(v: Sp) -> Sp {
     let mut x = v.abs();
     let big = x > PT;
-    if big {
-        x = reciprocal(x);
-    }
+    if big { x = reciprocal(x); }
     x = atan_lookup(times_thousand(x));
-    if big {
-        x = 90 * PT - x;
-    }
+    if big { x = 90 * PT - x; }
     if v < 0 { -x } else { x }
 }
 
-const NEAR_ZERO: Sp = dec(b"0.001");
-
-/// `\pgfmathatan2@`, with its arguments in its order.
 pub(crate) fn atan2(y: Sp, x: Sp) -> Sp {
     if y.abs() < NEAR_ZERO {
-        return if x < 0 {
-            180 * PT
-        } else if x > 0 {
-            0
-        } else if y < 0 {
-            -90 * PT
-        } else {
-            90 * PT
-        };
+        return if x < 0 { 180 * PT } else if x > 0 { 0 } else if y < 0 { -90 * PT } else { 90 * PT };
     }
     let (a, b) = (y.abs(), x.abs());
-    let mut r = if a > b {
+    let r = if a > b {
         90 * PT - atan(divide(x, a).unwrap_or(0))
     } else {
         let t = atan(divide(a, x).unwrap_or(0));
         if x < 0 { t + 180 * PT } else { t }
     };
-    if y < 0 {
-        r = -r;
-    }
-    r
+    if y < 0 { -r } else { r }
 }
 
-/// The common part of `\pgfmathcos@` and `\pgfmathsin@`: `x` is the cosine's argument.
 fn cos_table(mut x: Sp) -> Sp {
     x -= ((x / PT) / 360) * 360 * PT;
-    if x < 0 {
-        x = -x;
-    }
-    if x >= 180 * PT {
-        x = 360 * PT - x;
-    }
-    let i = (x >> 16) as usize;
-    let f = x & 0xffff;
+    if x < 0 { x = -x; }
+    if x >= 180 * PT { x = 360 * PT - x; }
+    let (i, f) = ((x >> 16) as usize, x & 0xffff);
     let a = Sp::from(COS[i]);
-    if f == 0 {
-        return a;
-    }
-    let mut j = i + 1;
-    if j == 181 {
-        j = 179;
-    }
+    if f == 0 { return a; }
+    let j = if i + 1 == 181 { 179 } else { i + 1 };
     mul(a, PT - f) + mul(Sp::from(COS[j]), f)
 }
 
-/// `\pgfmathcos@`, in degrees.
-#[inline]
-pub(crate) fn cos(x: Sp) -> Sp {
-    cos_table(x)
-}
-
-/// `\pgfmathsin@`, in degrees.
-#[inline]
-pub(crate) fn sin(x: Sp) -> Sp {
-    cos_table(x - 90 * PT)
-}
-
-/// `\pgfpointnormalised`.  A zero vector points up.
-#[inline]
-pub(crate) fn normalised(x: Sp, y: Sp) -> (Sp, Sp) {
-    let a = atan2(y, x);
-    (cos(a), sin(a))
-}
+#[inline] pub(crate) fn cos(x: Sp) -> Sp { cos_table(x) }
+#[inline] pub(crate) fn sin(x: Sp) -> Sp { cos_table(x - 90 * PT) }
+#[inline] pub(crate) fn normalised(x: Sp, y: Sp) -> (Sp, Sp) { let a = atan2(y, x); (cos(a), sin(a)) }
 
 const A: Sp = dec(b"1.000012594");
 const B: Sp = dec(b"0.4993615349");
@@ -362,165 +209,83 @@ const C: Sp = dec(b"-0.1195159052");
 const D: Sp = dec(b"0.04453994279");
 const E: Sp = dec(b"-0.01019210944");
 
-/// `\pgfmathveclen@`.
 pub(crate) fn veclen(x0: Sp, y0: Sp) -> Sp {
     let (mut x, mut y) = (x0.abs(), y0.abs());
-    if x == 0 {
-        return y;
-    }
-    if y == 0 {
-        return x;
-    }
-    if x > y {
-        std::mem::swap(&mut x, &mut y);
-    }
-    let k = if y > 10000 * PT {
-        1500
-    } else if y > 1000 * PT {
-        150
-    } else if y > 100 * PT {
-        50
-    } else {
-        1
-    };
-    x /= k;
-    y /= k;
+    if x == 0 { return y; }
+    if y == 0 { return x; }
+    if x > y { std::mem::swap(&mut x, &mut y); }
+    let k = if y > 10000 * PT { 1500 } else if y > 1000 * PT { 150 } else if y > 100 * PT { 50 } else { 1 };
+    x /= k; y /= k;
     x = mul(reciprocal(y), x);
     let xa = mul(x, x);
-    let mut t = mul(E, xa);
-    t += D;
-    t = mul(xa, t);
-    t += C;
-    t = mul(xa, t);
-    t += B;
-    t = mul(xa, t);
-    t += A;
+    let t = mul(xa, mul(xa, mul(xa, mul(E, xa) + D) + C) + B) + A;
     mul(y, t) * k
 }
 
-/// `\pgfpointborderrectangle`.
 pub(crate) fn border_rectangle(px: Sp, py: Sp, xb: Sp, yb: Sp) -> (Sp, Sp) {
     const EIGHTH: Sp = dec(b".125");
     const K: Sp = 8192 * PT;
     let (mut x, mut y) = (px.abs(), py.abs());
-    let ca = mul(EIGHTH, x);
-    let cb = mul(EIGHTH, y);
+    let (ca, cb) = (mul(EIGHTH, x), mul(EIGHTH, y));
     if cb < ca {
-        if ca < 255 {
-            y = yb;
-            x = 0;
-        } else {
+        if ca < 255 { y = yb; x = 0; }
+        else {
             y = mul(xb, mul(K / ca, y));
-            if y < yb {
-                x = xb;
-            } else if cb < 255 {
-                x = xb;
-                y = 0;
-            } else {
-                x = mul(yb, mul(K / cb, x));
-                y = yb;
-            }
+            if y < yb { x = xb; }
+            else if cb < 255 { x = xb; y = 0; }
+            else { x = mul(yb, mul(K / cb, x)); y = yb; }
         }
     } else if cb < 255 {
-        x = xb;
-        y = 0;
+        x = xb; y = 0;
     } else {
         x = mul(yb, mul(K / cb, x));
-        if x < xb {
-            y = yb;
-        } else if ca < 255 {
-            y = yb;
-            x = 0;
-        } else {
-            y = mul(xb, mul(K / ca, y));
-            x = xb;
-        }
+        if x < xb { y = yb; }
+        else if ca < 255 { y = yb; x = 0; }
+        else { y = mul(xb, mul(K / ca, y)); x = xb; }
     }
     (if px < 0 { -x } else { x }, if py < 0 { -y } else { y })
 }
 
-/// PGF's transformation: `\pgf@pt@aa` and friends.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Tm {
-    pub aa: Sp,
-    pub ab: Sp,
-    pub ba: Sp,
-    pub bb: Sp,
-    pub x: Sp,
-    pub y: Sp,
-}
+pub(crate) struct Tm { pub aa: Sp, pub ab: Sp, pub ba: Sp, pub bb: Sp, pub x: Sp, pub y: Sp }
 
 impl Tm {
     pub(crate) const IDENTITY: Tm = Tm { aa: PT, ab: 0, ba: 0, bb: PT, x: 0, y: 0 };
 
-    /// `\ifpgf@pt@identity`.
     #[inline]
-    pub(crate) fn is_identity(&self) -> bool {
-        self.aa == PT && self.ab == 0 && self.ba == 0 && self.bb == PT
-    }
+    pub(crate) fn is_identity(&self) -> bool { self.aa == PT && self.ab == 0 && self.ba == 0 && self.bb == PT }
 
-    /// `\pgf@pos@transform`.
     #[inline]
     pub(crate) fn apply(&self, x: Sp, y: Sp) -> (Sp, Sp) {
-        if self.is_identity() {
-            (x + self.x, y + self.y)
-        } else {
-            (mul(self.aa, x) + mul(self.ba, y) + self.x, mul(self.bb, y) + mul(self.ab, x) + self.y)
-        }
+        if self.is_identity() { (x + self.x, y + self.y) }
+        else { (mul(self.aa, x) + mul(self.ba, y) + self.x, mul(self.bb, y) + mul(self.ab, x) + self.y) }
     }
 
-    /// `\pgf@transformcm`.
     pub(crate) fn cm(&mut self, a: Sp, b: Sp, c: Sp, d: Sp, ex: Sp, ey: Sp) {
         let t = *self;
-        let xa = mul(t.aa, a) + mul(t.ba, b);
-        let ya = mul(t.ab, a) + mul(t.bb, b);
-        let xb = mul(t.aa, c) + mul(t.ba, d);
-        let yb = mul(t.ab, c) + mul(t.bb, d);
         self.x = mul(t.aa, ex) + mul(t.ba, ey) + t.x;
         self.y = mul(t.ab, ex) + mul(t.bb, ey) + t.y;
-        self.aa = xa;
-        self.ab = ya;
-        self.ba = xb;
-        self.bb = yb;
+        self.aa = mul(t.aa, a) + mul(t.ba, b);
+        self.ab = mul(t.ab, a) + mul(t.bb, b);
+        self.ba = mul(t.aa, c) + mul(t.ba, d);
+        self.bb = mul(t.ab, c) + mul(t.bb, d);
     }
 
-    /// `\pgftransformshift`.
-    #[inline]
-    pub(crate) fn shift(&mut self, ex: Sp, ey: Sp) {
-        self.cm(PT, 0, 0, PT, ex, ey);
-    }
+    #[inline] pub(crate) fn shift(&mut self, ex: Sp, ey: Sp) { self.cm(PT, 0, 0, PT, ex, ey); }
+    pub(crate) fn scale(&mut self, f: Sp) { self.cm(f, 0, 0, f, 0, 0); }
+    pub(crate) fn rotate(&mut self, deg: Sp) { let (s, c) = (sin(deg), cos(deg)); self.cm(c, s, -s, c, 0, 0); }
 
-    /// `\pgftransformscale`.
-    pub(crate) fn scale(&mut self, f: Sp) {
-        self.cm(f, 0, 0, f, 0, 0);
-    }
-
-    /// `\pgftransformrotate`.
-    pub(crate) fn rotate(&mut self, deg: Sp) {
-        let (s, c) = (sin(deg), cos(deg));
-        self.cm(c, s, -s, c, 0, 0);
-    }
-
-    /// `\pgftransforminvert`.
     pub(crate) fn invert(&self) -> Tm {
         let mut t = *self;
-        t.x = -t.x;
-        t.y = -t.y;
+        t.x = -t.x; t.y = -t.y;
         if !t.is_identity() {
             if t.ab == 0 && t.ba == 0 {
-                t.aa = reciprocal(t.aa);
-                t.bb = reciprocal(t.bb);
+                t.aa = reciprocal(t.aa); t.bb = reciprocal(t.bb);
             } else {
                 let det = mul(t.bb, t.aa) - mul(t.ab, t.ba);
-                if det == 0 {
-                    return t;
-                }
+                if det == 0 { return t; }
                 let r = reciprocal(det);
-                let (aa, ab, ba, bb) = (mul(t.bb, r), mul(t.ab, -r), mul(t.ba, -r), mul(t.aa, r));
-                t.aa = aa;
-                t.ab = ab;
-                t.ba = ba;
-                t.bb = bb;
+                (t.aa, t.ab, t.ba, t.bb) = (mul(t.bb, r), mul(t.ab, -r), mul(t.ba, -r), mul(t.aa, r));
             }
             let px = t.x;
             t.x = mul(t.aa, t.x) + mul(t.ba, t.y);
@@ -530,17 +295,14 @@ impl Tm {
     }
 }
 
-/// `\pgfpointcurveattime`: the point, and `(xa, ya)` and `(xb, yb)` on the tangent there.
 pub(crate) fn curve_at_time(s: Sp, p0: Xy, c1: Xy, c2: Xy, p3: Xy) -> (Xy, Xy, Xy) {
     let t = PT - s;
     let step = |a: Sp, b: Sp| mul(t, a) + mul(s, b);
     let (mut x, mut y) = (step(p0.0, c1.0), step(p0.1, c1.1));
     let (mut xa, mut ya) = (step(c1.0, c2.0), step(c1.1, c2.1));
     let (xb, yb) = (step(c2.0, p3.0), step(c2.1, p3.1));
-    x = step(x, xa);
-    y = step(y, ya);
-    xa = step(xa, xb);
-    ya = step(ya, yb);
+    (x, y) = (step(x, xa), step(y, ya));
+    (xa, ya) = (step(xa, xb), step(ya, yb));
     ((step(x, xa), step(y, ya)), (xa, ya), (x, y))
 }
 

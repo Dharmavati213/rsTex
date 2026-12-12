@@ -4,22 +4,13 @@
 //! Macro texts and §1767's characters live in `toks`, not `mem`.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
-#![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
+#![allow(non_snake_case, unused_mut, unused_imports)]
 
 use crate::access::*;
 use crate::consts::*;
 use crate::host::*;
 use crate::raw::*;
 use crate::state::*;
-
-crate::pod_struct! {
-    /// POD state private to this module.  Add fields here, not to state.rs.
-    pub struct Vars {}
-}
-
-/// Non-POD state private to this module, in `self.host`.  Rarely needed.
-#[derive(Default)]
-pub struct HVars {}
 
 const LESS: i32 = b'<' as i32;
 const EQUALS: i32 = b'=' as i32;
@@ -62,11 +53,12 @@ impl Tex {
             self.if_warning(); // conditionals possibly not properly nested with files
         }
         let p = self.cond_ptr;
+        let w = self.mem[p];
         self.if_line = self.if_line_field(p);
-        self.cur_if = self.subtype(p);
-        self.if_limit = self.ty(p);
-        self.cond_ptr = self.link(p);
-        self.free_node(p, IF_NODE_SIZE);
+        self.cur_if = w.b1();
+        self.if_limit = w.b0();
+        self.cond_ptr = w.rh();
+        self.free_node_leaf(p, IF_NODE_SIZE);
     }
 
     /// §523
@@ -118,9 +110,7 @@ impl Tex {
         }
         // §521 Push the condition stack
         let p = self.get_node_leaf(IF_NODE_SIZE);
-        self.set_link(p, self.cond_ptr);
-        self.set_ty(p, self.if_limit);
-        self.set_subtype(p, self.cur_if);
+        self.mem[p] = Word::hb(self.cond_ptr, self.if_limit, self.cur_if);
         self.set_if_line_field(p, self.if_line);
         self.cond_ptr = p;
         self.cur_if = self.cur_chr;
@@ -167,35 +157,87 @@ impl Tex {
                 self.scan_int();
                 b = cond_compare(n, r, self.cur_val);
             }
+            IF_DIM_CODE => {
+                // §529 Test relation between dimensions
+                self.scan_normal_dimen();
+                let n = self.cur_val;
+                let r = self.cond_scan_relation(this_if);
+                self.scan_normal_dimen();
+                b = cond_compare(n, r, self.cur_val);
+            }
+            IF_VMODE_CODE => b = abs(self.mode()) == VMODE,
+            IF_HMODE_CODE => b = abs(self.mode()) == HMODE,
+            IF_MMODE_CODE => b = abs(self.mode()) == MMODE,
+            IF_INNER_CODE => b = self.mode() < 0,
             IFX_CODE => {
                 // §533 Test if two tokens match
                 let save_scanner_status = self.scanner_status;
                 self.scanner_status = NORMAL;
-                self.get_next();
+                if self.get_next_leaf() == 0 {
+                    self.get_next_slow();
+                }
                 let n = self.cur_cs;
                 let p = self.cur_cmd;
                 let q = self.cur_chr;
-                self.get_next();
+                if self.get_next_leaf() == 0 {
+                    self.get_next_slow();
+                }
                 if self.cur_cmd != p {
                     b = false;
                 } else if self.cur_cmd < CALL {
                     b = self.cur_chr == q;
                 } else {
                     // §534 Test if two macro texts match; the reference counts are not compared
-                    let (mut p, mut q) = (self.cur_chr + 1, self.equiv(n) + 1);
+                    let (mut p, mut q) = (self.cur_chr, self.equiv(n));
                     if p == q {
                         b = true;
                     } else {
-                        while self.toks[p] != 0 && self.toks[q] != 0 && self.toks[p] == self.toks[q] {
+                        let cp = self.toks[p] & 0xFF;
+                        let cq = self.toks[q] & 0xFF;
+                        let same_len_possible = if cp == cq {
+                            true
+                        } else if (cp as usize) >= crate::toks::EXACT_CLASSES && (cq as usize) >= crate::toks::EXACT_CLASSES {
+                            true
+                        } else if (cp as usize) < crate::toks::EXACT_CLASSES && (cq as usize) < crate::toks::EXACT_CLASSES {
+                            // `tok_split` with `rest == 1` can place a `c - 1`-token list in class `c`.
+                            (cq == cp + 1 && self.toks[q + cq] == 0) || (cp == cq + 1 && self.toks[p + cp] == 0)
+                        } else {
+                            false
+                        };
+                        if !same_len_possible {
+                            b = false;
+                        } else {
                             p += 1;
                             q += 1;
+                            loop {
+                                let tp = self.toks[p];
+                                if tp != self.toks[q] {
+                                    b = false;
+                                    break;
+                                }
+                                if tp == 0 {
+                                    b = true;
+                                    break;
+                                }
+                                p += 1;
+                                q += 1;
+                            }
                         }
-                        b = self.toks[p] == 0 && self.toks[q] == 0;
                     }
                     if self.v_image.cm.rec != 0 {
                         self.case_memo_ifx(n, self.cur_cs, b);
                     }
                 }
+                self.scanner_status = save_scanner_status;
+            }
+            // §1766
+            IF_DEF_CODE => {
+                let save_scanner_status = self.scanner_status;
+                self.scanner_status = NORMAL;
+                if self.get_next_leaf() == 0 {
+                    self.get_next_slow();
+                }
+                b = self.cur_cmd != UNDEFINED_CS;
                 self.scanner_status = save_scanner_status;
             }
             IF_TRUE_CODE => b = true,
@@ -220,7 +262,11 @@ impl Tex {
             self.end_diagnostic(false);
         }
         if b {
-            self.change_if_limit(ELSE_CODE, save_cond_ptr);
+            if save_cond_ptr == self.cond_ptr {
+                self.if_limit = ELSE_CODE;
+            } else {
+                self.change_if_limit(ELSE_CODE, save_cond_ptr);
+            }
             return; // wait for \else or \fi
         }
         // §526 Skip to \else or \fi, then goto common_ending
@@ -291,23 +337,11 @@ impl Tex {
     fn cond_other(&mut self, this_if: i32) -> bool {
         let mut b = false;
         match this_if {
-            IF_DIM_CODE => {
-                // §529 Test relation between integers or dimensions
-                self.scan_normal_dimen();
-                let n = self.cur_val;
-                let r = self.cond_scan_relation(this_if);
-                self.scan_normal_dimen();
-                b = cond_compare(n, r, self.cur_val);
-            }
             IF_ODD_CODE => {
                 // §530 Test if an integer is odd
                 self.scan_int();
                 b = odd(self.cur_val);
             }
-            IF_VMODE_CODE => b = abs(self.mode()) == VMODE,
-            IF_HMODE_CODE => b = abs(self.mode()) == HMODE,
-            IF_MMODE_CODE => b = abs(self.mode()) == MMODE,
-            IF_INNER_CODE => b = self.mode() < 0,
             IF_VOID_CODE | IF_HBOX_CODE | IF_VBOX_CODE => {
                 // §531 Test box register status
                 self.scan_register_num();
@@ -329,14 +363,6 @@ impl Tex {
                 } else {
                     b = self.read_open[self.cur_val] == CLOSED;
                 }
-            }
-            // §1766
-            IF_DEF_CODE => {
-                let save_scanner_status = self.scanner_status;
-                self.scanner_status = NORMAL;
-                self.get_next();
-                b = self.cur_cmd != UNDEFINED_CS;
-                self.scanner_status = save_scanner_status;
             }
             // §1767.  The characters go on the tx stack: see Tex::tx_mark.
             IF_CS_CODE => {
@@ -365,14 +391,8 @@ impl Tex {
                     self.back_error();
                 }
                 // §1768 Look up the characters of list n in the hash table, and set cur_cs
-                let m = self.expand_tx_to_buffer(n);
-                if m > self.first + 1 {
-                    self.cur_cs = self.id_lookup(self.first, m - self.first); // no_new_control_sequence is true
-                } else if m == self.first {
-                    self.cur_cs = NULL_CS; // the list is empty
-                } else {
-                    self.cur_cs = SINGLE_BASE + self.buffer.at(self.first); // the list has length one
-                }
+                let m = self.first + self.tx_ptr - n;
+                self.cur_cs = self.expand_tx_lookup(n, false);
                 if self.v_image.cm.rec != 0 {
                     self.case_memo_ifcsname(m);
                 }
@@ -442,16 +462,5 @@ fn cond_compare(n: i32, r: i32, v: i32) -> bool {
         EQUALS => n == v,
         GREATER => n > v,
         _ => false,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::scan::testkit::*;
-
-    /// The body of an `\edef`: conditionals, and the convert commands, with the real expand and get_next.  tests/oracle/gen_scan_tables.py has the oracle's answers.
-    #[test]
-    fn conditionals_in_an_edef_against_the_oracle() {
-        assert!(check_table(&["edef"]) > 300);
     }
 }

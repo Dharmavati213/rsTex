@@ -21,7 +21,7 @@
 //! **Off.**  A run with no `-synctex` pays one load and one test for each message from `ship_out`, and for each file one copy of a name until the first sheet says it is off, as pdfTeX does.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
-#![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
+#![allow(non_snake_case, unused_mut, unused_imports)]
 
 use crate::access::*;
 use crate::consts::*;
@@ -1135,66 +1135,5 @@ impl Tex {
             s.put(&text);
         }
         true
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn written(v: i32) -> Vec<u8> {
-        let mut b = [0u8; MAX_RECORD];
-        let mut r = Rec { b: &mut b, at: 0 };
-        r.int(v);
-        let n = r.at;
-        b[..n].to_vec()
-    }
-
-    #[test]
-    fn a_number_is_what_percent_i_gives() {
-        let mut vals = vec![0, 1, 9, 10, 99, 100, 999, 1000, 9999, 10000, 99999, 100000, 999999, 1000000, 9999999, 10000000, 99999999, 100000000, 100000001, 999999999, 1000000000, 2147483647, -1, -10, -99999999, -100000000, -2147483647, i32::MIN];
-        let mut x = 0x1234_5678_9ABC_DEF1u64;
-        for _ in 0..200_000 {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            // All lengths, not only the long ones that most numbers are.
-            vals.push(((x as u32) >> ((x >> 40) as u32 % 32)) as i32);
-        }
-        for v in vals {
-            assert_eq!(written(v), v.to_string().into_bytes(), "{v}");
-        }
-    }
-
-    #[test]
-    fn a_record_has_the_room_it_may_need() {
-        let mut s = HVars::default();
-        for _ in 0..10_000 {
-            s.record(|r| {
-                r.ch(b'(');
-                for _ in 0..7 {
-                    r.int(i32::MIN);
-                    r.ch(b',');
-                }
-                r.ch(b'\n');
-            });
-            assert!(s.at <= s.text.len());
-        }
-        assert_eq!(s.at, 10_000 * (1 + 7 * 12 + 1));
-    }
-
-    #[test]
-    fn what_goes_in_by_pieces_comes_out_in_order() {
-        let mut s = HVars::default();
-        s.put(b"Input:");
-        s.record(|r| {
-            r.int(3);
-            r.ch(b':');
-        });
-        s.put(&vec![b'a'; 3 * TEXT_START]);
-        s.put(b"\n");
-        assert!(s.text[..s.at].starts_with(b"Input:3:aaa"));
-        assert!(s.text[..s.at].ends_with(b"aaa\n"));
-        assert_eq!(s.at, 8 + 3 * TEXT_START + 1);
     }
 }

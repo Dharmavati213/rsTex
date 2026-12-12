@@ -1,22 +1,13 @@
 //! §72-98 Part 6: reporting errors.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
-#![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
+#![allow(non_snake_case, unused_mut, unused_imports)]
 
 use crate::access::*;
 use crate::consts::*;
 use crate::host::*;
 use crate::raw::*;
 use crate::state::*;
-
-crate::pod_struct! {
-    /// POD state private to this module.  Add fields here, not to state.rs.
-    pub struct Vars {}
-}
-
-/// Non-POD state private to this module, in `self.host`.  Rarely needed.
-#[derive(Default)]
-pub struct HVars {}
 
 impl Tex {
     /// §81

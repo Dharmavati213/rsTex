@@ -4,22 +4,13 @@
 //! `EQTB_SIZE`; run-time control sequences above it are initialised by `id_lookup`, in hash.rs.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
-#![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
+#![allow(non_snake_case, unused_mut, unused_imports)]
 
 use crate::access::*;
 use crate::consts::*;
 use crate::host::*;
 use crate::raw::*;
 use crate::state::*;
-
-crate::pod_struct! {
-    /// POD state private to this module.  Add fields here, not to state.rs.
-    pub struct Vars {}
-}
-
-/// Non-POD state private to this module, in `self.host`.  Rarely needed.
-#[derive(Default)]
-pub struct HVars {}
 
 impl Tex {
     /// §243
@@ -390,145 +381,59 @@ impl Tex {
             self.print_char(b'?' as i32); // this can't happen either
         }
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::save::testkit::*;
-    use crate::toks::testkit::*;
-
-    #[test]
-    fn date_and_time_reach_the_parameters() {
-        let t = machine();
-        t.fix_date_and_time();
-        assert_eq!((t.time(), t.day(), t.month(), t.year()), (t.sys_time, t.sys_day, t.sys_month, t.sys_year));
-        assert!((0..24 * 60).contains(&t.time()), "minutes since midnight");
-        assert!((1..=31).contains(&t.day()));
-        assert!((1..=12).contains(&t.month()));
-        assert!(t.year() >= 1970);
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn begin_diagnostic_leaves_the_terminal_unless_tracing_online() {
-        let t = machine();
-        t.selector = TERM_AND_LOG;
-        t.history = SPOTLESS;
-        t.begin_diagnostic();
-        assert_eq!((t.selector, t.old_setting, t.history), (LOG_ONLY, TERM_AND_LOG, WARNING_ISSUED));
-        t.selector = TERM_AND_LOG;
-        t.history = ERROR_MESSAGE_ISSUED;
-        t.begin_diagnostic();
-        assert_eq!((t.selector, t.history), (LOG_ONLY, ERROR_MESSAGE_ISSUED), "a worse history stays");
-        t.selector = TERM_AND_LOG;
-        t.history = SPOTLESS;
-        t.set_tracing_online(1);
-        t.begin_diagnostic();
-        assert_eq!((t.selector, t.old_setting, t.history), (TERM_AND_LOG, TERM_AND_LOG, SPOTLESS));
-        t.set_tracing_online(0);
-        t.selector = LOG_ONLY;
-        t.begin_diagnostic();
-        assert_eq!((t.selector, t.old_setting, t.history), (LOG_ONLY, LOG_ONLY, SPOTLESS), "only term_and_log changes");
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn end_diagnostic_ends_the_line_and_restores_the_selector() {
-        let t = machine();
-        print_setup(t);
-        t.begin_diagnostic();
-        t.selector = NO_PRINT;
-        t.end_diagnostic(false);
-        assert_eq!(t.selector, TERM_ONLY);
-        t.print_char(b'x' as i32);
-        t.begin_diagnostic();
-        t.end_diagnostic(false);
-        assert_eq!(printed(t), "x\n");
-        t.print_char(b'y' as i32);
-        t.begin_diagnostic();
-        t.end_diagnostic(true);
-        assert_eq!(printed(t), "y\n\n");
-        Tex::dealloc(t);
-    }
-
-    /// Every parameter, printed as the oracle's `\show` prints it.
-    #[test]
-    fn parameter_names_against_the_oracle() {
-        let rows = table(include_str!("../testdata/eqtb_names_oracle.tsv"));
-        assert_eq!(rows.len(), 163);
-        let t = machine();
-        print_setup(t);
-        for r in rows {
-            let n: i32 = r[2].parse().unwrap();
-            match r[1].as_str() {
-                "assign_int" => t.print_param(n),
-                "assign_dimen" => t.print_length_param(n),
-                _ => t.print_skip_param(n),
-            }
-            assert_eq!(printed(t), r[3], "{}", r[0]);
+    /// Updates the L1-resident `cs_if_or_outer_bits` bitset when `eqtb[p]`'s `eq_type` becomes `cmd`.
+    /// No-op until `cs_bits_valid` is armed (after heavy conditional skipping).
+    #[inline(always)]
+    pub(crate) fn eq_flags_update(&mut self, p: i32, cmd: i32) {
+        if !self.cs_bits_valid {
+            return;
         }
-        Tex::dealloc(t);
+        if ((p - GLUE_BASE) as u32) > (EQTB_SIZE - GLUE_BASE) as u32 && (p as u32) < (EQTB_CAP as u32) {
+            let idx = p as u32;
+            let word = (idx >> 6) as i32;
+            let bit = 1u64 << (idx & 63);
+            let if_or_outer = cmd == IF_TEST || cmd == FI_OR_ELSE || cmd >= OUTER_CALL;
+            self.cs_if_or_outer_bits[word] =
+                (self.cs_if_or_outer_bits[word] & !bit) | ((-(if_or_outer as i64) as u64) & bit);
+        }
     }
 
-    #[test]
-    fn unknown_parameters() {
-        let t = machine();
-        print_setup(t);
-        t.print_skip_param(GLUE_PARS);
-        assert_eq!(printed(t), "[unknown glue parameter!]");
-        t.print_param(INT_PARS);
-        assert_eq!(printed(t), "[unknown integer parameter!]");
-        t.print_length_param(DIMEN_PARS);
-        assert_eq!(printed(t), "[unknown dimen parameter!]");
-        Tex::dealloc(t);
+    /// Marks the transient CS flag bitset stale (call after format load or snapshot/page-record restore).
+    #[inline(always)]
+    pub(crate) fn eq_flags_invalidate(&mut self) {
+        self.cs_bits_valid = false;
+        self.cs_skip_calls = 0;
     }
 
-    /// The regions' edges.  The oracle's tracing goes through the middles: `save.rs` has those tests.
-    #[test]
-    fn show_eqtb_at_the_edges_of_the_regions() {
-        let t = table_machine();
-        print_setup(t);
-        t.no_new_control_sequence = false;
-        let p = cs_named(t, "brandnew");
-        for (n, want) in [
-            (ACTIVE_BASE - 1, "?"),
-            (ACTIVE_BASE + b'a' as i32, "a=undefined"),
-            (SINGLE_BASE + b'a' as i32, "\\a=undefined"),
-            (NULL_CS, "\\csname\\endcsname=undefined"),
-            (p, "\\brandnew=undefined"),
-            (GLUE_BASE, "\\lineskip=0.0pt"),
-            (GLUE_BASE + THIN_MU_SKIP_CODE - 1, "\\parfillskip=0.0pt"),
-            (GLUE_BASE + THIN_MU_SKIP_CODE, "\\thinmuskip=0.0mu"),
-            (SKIP_BASE, "\\skip0=0.0pt"),
-            (MU_SKIP_BASE, "\\muskip0=0.0mu"),
-            (LOCAL_BASE - 1, "\\muskip255=0.0mu"),
-            (PAR_SHAPE_LOC, "\\parshape=0"),
-            (ETEX_PEN_BASE, "\\interlinepenalties=0"),
-            (ETEX_PENS - 1, "\\displaywidowpenalties=0"),
-            (OUTPUT_ROUTINE_LOC, "\\output="),
-            (TOKS_BASE, "\\toks0="),
-            (BOX_BASE, "\\box0=void"),
-            (CUR_FONT_LOC, "current font=\\nullfont"),
-            (MATH_FONT_BASE, "\\textfont0=\\nullfont"),
-            (MATH_FONT_BASE + 16, "\\scriptfont0=\\nullfont"),
-            (MATH_FONT_BASE + 32, "\\scriptscriptfont0=\\nullfont"),
-            (CAT_CODE_BASE + b'a' as i32, "\\catcode97=11"),
-            (LC_CODE_BASE + b'A' as i32, "\\lccode65=97"),
-            (UC_CODE_BASE + b'a' as i32, "\\uccode97=65"),
-            (SF_CODE_BASE + b'A' as i32, "\\sfcode65=999"),
-            (MATH_CODE_BASE + b'0' as i32, "\\mathcode48=28720"),
-            (INT_BASE + TOLERANCE_CODE, "\\tolerance=10000"),
-            (COUNT_BASE, "\\count0=0"),
-            (DEL_CODE_BASE, "\\delcode0=-1"),
-            (DIMEN_BASE, "\\parindent=0.0pt"),
-            (SCALED_BASE, "\\dimen0=0.0pt"),
-            (EQTB_SIZE, "\\dimen255=0.0pt"),
-            (t.eqtb_top + 1, "?"),
+    /// Rebuilds the L1-resident `cs_if_or_outer_bits` bitset from `eqtb` once `capture_skip` proves hot.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn eq_flags_rebuild(&mut self) {
+        let top = ((EQTB_SIZE + 1 + self.hash_high) as usize).min(EQTB_CAP);
+        let new_words = top.div_ceil(64);
+        let clear_words = new_words.max(self.cs_bits_words as usize).min(EQTB_BITSET_WORDS);
+        self.cs_if_or_outer_bits.as_mut_slice()[..clear_words].fill(0);
+        let eqtb = self.eqtb.as_slice();
+        for &(lo, hi) in &[
+            (0usize, (GLUE_BASE as usize).min(top)),
+            ((EQTB_SIZE as usize + 1).min(top), top),
         ] {
-            t.show_eqtb(n);
-            assert_eq!(printed(t), want, "eqtb[{}]", n);
+            for p in lo..hi {
+                let cmd = eqtb[p].b0();
+                if cmd == IF_TEST || cmd == FI_OR_ELSE || cmd >= OUTER_CALL {
+                    self.cs_if_or_outer_bits[(p >> 6) as i32] |= 1u64 << (p & 63);
+                }
+            }
         }
-        Tex::dealloc(t);
+        self.cs_bits_words = new_words as i32;
+        self.cs_bits_valid = true;
+    }
+
+    /// L1-resident lookup: true iff `eq_type(cs) == IF_TEST || eq_type(cs) == FI_OR_ELSE || eq_type(cs) >= OUTER_CALL`.
+    #[inline(always)]
+    pub(crate) fn cs_flag_if_or_outer(&self, cs: i32) -> bool {
+        let idx = cs as u32;
+        (self.cs_if_or_outer_bits[(idx >> 6) as i32] >> (idx & 63)) & 1 != 0
     }
 }

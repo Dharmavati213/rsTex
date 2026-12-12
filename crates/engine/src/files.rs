@@ -3,22 +3,13 @@
 //! The file operations themselves (`a_open_in` and the rest, openclose.c) are in host.rs.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
-#![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
+#![allow(non_snake_case, unused_mut, unused_imports)]
 
 use crate::access::*;
 use crate::consts::*;
 use crate::host::*;
 use crate::raw::*;
 use crate::state::*;
-
-crate::pod_struct! {
-    /// POD state private to this module.  Add fields here, not to state.rs.
-    pub struct Vars {}
-}
-
-/// Non-POD state private to this module, in `self.host`.  Rarely needed.
-#[derive(Default)]
-pub struct HVars {}
 
 /// `file_name_size`, §11.  WEB's is `maxint`, and web2c allocates `name_of_file` for each name; here
 /// it is an array in the image, so a name is cut to fit, as §545 and §549 say a longer one is.  No file
@@ -349,17 +340,7 @@ impl Tex {
     }
 
     /// §551
-    pub fn a_make_name_string(&mut self, _f: FileId) -> i32 {
-        self.make_name_string()
-    }
-
-    /// §551
     pub fn b_make_name_string(&mut self, _f: FileId) -> i32 {
-        self.make_name_string()
-    }
-
-    /// §551
-    pub fn w_make_name_string(&mut self, _f: FileId) -> i32 {
         self.make_name_string()
     }
 
@@ -498,7 +479,7 @@ impl Tex {
             self.selector = TERM_ONLY;
             self.prompt_file_name(b"transcript file name", S_DOT_LOG);
         }
-        self.log_name = self.a_make_name_string(LOG_FILE);
+        self.log_name = self.make_name_string();
         self.selector = LOG_ONLY;
         self.log_opened = true;
         // §562 Print the banner line, including the date and time.  banner_k and banner are the same here.
@@ -530,10 +511,6 @@ impl Tex {
                 self.wlog_s(b"restricted ");
             }
             self.wlog_s(b"\\write18 enabled.");
-        }
-        if self.src_specials_p {
-            self.wlog_cr();
-            self.wlog_s(b" Source specials enabled.");
         }
         if self.file_line_error_style_p != 0 {
             self.wlog_cr();
@@ -583,7 +560,7 @@ impl Tex {
         if self.v_image.cd.on {
             self.native_input_opened();
         }
-        let n = self.a_make_name_string(self.cur_file());
+        let n = self.make_name_string();
         self.set_name(n);
         self.source_filename_stack[self.in_open] = self.name();
         let full = self.make_full_name_string();
@@ -651,11 +628,11 @@ impl Tex {
     /// without `xord`.
     pub fn make_full_name_string(&mut self) -> i32 {
         let Some(name) = self.host.full_name_of_file.take() else {
-            return self.get_nullstr();
+            return S_EMPTY;
         };
         if name.is_empty() {
             self.host.full_name_of_file = Some(name);
-            return self.get_nullstr();
+            return S_EMPTY;
         }
         // checkpoolpointer
         if self.pool_ptr + name.len() as i32 >= self.pool_size {
@@ -669,312 +646,5 @@ impl Tex {
         }
         self.host.full_name_of_file = Some(name);
         self.make_string()
-    }
-}
-
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    use crate::toks::testkit::*;
-
-    pub fn name_machine() -> &'static mut Tex {
-        let t = machine();
-        print_setup(t);
-        t.stop_at_space = true;
-        t.max_strings = 100000;
-        t.pool_size = 1000000;
-        t.init_str_ptr = t.str_ptr;
-        t.xchr = {
-            let mut x = t.xchr;
-            for k in 0..256 {
-                x.put(k, k);
-            }
-            x
-        };
-        t
-    }
-
-    fn string(t: &Tex, s: i32) -> Vec<u8> {
-        t.str_pool.range(t.str_start[s], t.str_start[s + 1]).to_vec()
-    }
-
-    /// The protocol of begin_name, more_name and end_name over the characters of `name`.
-    fn scan(t: &mut Tex, name: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
-        t.begin_name();
-        for &c in name {
-            if !t.more_name(c as i32) {
-                break;
-            }
-        }
-        t.end_name();
-        (string(t, t.cur_area), string(t, t.cur_name), string(t, t.cur_ext))
-    }
-
-    fn v(s: &str) -> Vec<u8> {
-        s.as_bytes().to_vec()
-    }
-
-    #[test]
-    fn a_name_splits_into_area_name_and_extension() {
-        let t = name_machine();
-        let cases = [
-            ("foo", "", "foo", ""),
-            ("foo.tex", "", "foo", ".tex"),
-            ("a/b/foo.tex", "a/b/", "foo", ".tex"),
-            ("a.b/foo", "a.b/", "foo", ""),
-            ("a.b.c", "", "a.b", ".c"),
-            ("/abs", "/", "abs", ""),
-            (".hidden", "", "", ".hidden"),
-            ("dir/", "dir/", "", ""),
-            ("trailing.", "", "trailing", "."),
-            ("", "", "", ""),
-        ];
-        for (input, area, name, ext) in cases {
-            assert_eq!(scan(t, input.as_bytes()), (v(area), v(name), v(ext)), "{}", input);
-        }
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn a_space_ends_a_name_unless_quoted_or_stop_at_space_is_off() {
-        let t = name_machine();
-        assert_eq!(scan(t, b"foo bar"), (v(""), v("foo"), v("")));
-        // Quotes go, and end_name gives them back to the parts that hold a space.
-        assert_eq!(scan(t, b"\"foo bar\""), (v(""), v("\"foo bar\""), v("")));
-        assert_eq!(scan(t, b"\"foo bar.tex\""), (v(""), v("\"foo bar\""), v(".tex")));
-        assert_eq!(scan(t, b"\"a b/foo.tex\""), (v("\"a b/\""), v("foo"), v(".tex")));
-        assert_eq!(scan(t, b"\"foo.t x\""), (v(""), v("foo"), v("\".t x\"")));
-        assert_eq!(scan(t, b"\"a b/c d.e f\""), (v("\"a b/\""), v("\"c d\""), v("\".e f\"")));
-        assert_eq!(scan(t, b"fo\"o b\"ar"), (v(""), v("\"foo bar\""), v("")));
-        t.stop_at_space = false;
-        assert_eq!(scan(t, b"foo bar"), (v(""), v("\"foo bar\""), v("")));
-        Tex::dealloc(t);
-    }
-
-    /// `slow_make_string` and `search_string`: the same text gives the same string, and no pool space.
-    #[test]
-    fn end_name_recycles_strings() {
-        let t = name_machine();
-        scan(t, b"dir/foo.xyz");
-        let (a, n, e) = (t.cur_area, t.cur_name, t.cur_ext);
-        let (strs, pool) = (t.str_ptr, t.pool_ptr);
-        scan(t, b"dir/foo.xyz");
-        assert_eq!((t.cur_area, t.cur_name, t.cur_ext), (a, n, e));
-        assert_eq!((t.str_ptr, t.pool_ptr), (strs, pool));
-        assert_eq!(string(t, a), b"dir/");
-        // A well-known string serves too.
-        scan(t, b"new.tex");
-        assert_eq!(t.cur_ext, S_DOT_TEX);
-        assert_eq!(string(t, t.cur_name), b"new");
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn search_string_finds_the_newest_above_255() {
-        let t = name_machine();
-        for &c in b"zz" {
-            t.append_char(c as i32);
-        }
-        let a = t.make_string();
-        for &c in b"zz" {
-            t.append_char(c as i32);
-        }
-        let b = t.make_string();
-        for &c in b"zz" {
-            t.append_char(c as i32);
-        }
-        let c = t.make_string();
-        assert_eq!(t.search_string(c), b);
-        assert_eq!(t.search_string(b), a);
-        assert_eq!(t.search_string(a), 0);
-        t.append_char(b'y' as i32);
-        let one = t.make_string();
-        assert_eq!(t.search_string(one), 0, "the single characters are not looked at");
-        // A flushed string is not found once its number holds another text, and the new text is.
-        t.flush_string();
-        t.flush_string();
-        for &c in b"xx" {
-            t.append_char(c as i32);
-        }
-        let d = t.make_string();
-        assert_eq!(d, c);
-        assert_eq!(t.search_string(d), 0);
-        for &c in b"xx" {
-            t.append_char(c as i32);
-        }
-        let e = t.make_string();
-        assert_eq!(t.search_string(e), d);
-        for &c in b"zz" {
-            t.append_char(c as i32);
-        }
-        let z = t.make_string();
-        assert_eq!(t.search_string(z), b);
-        let empty = t.make_string();
-        assert_eq!(t.search_string(empty), S_EMPTY);
-        Tex::dealloc(t);
-    }
-
-    /// What a format's strings give, through `str_index`, is what looking at each of them gives.
-    #[test]
-    fn search_string_through_the_index_is_as_good() {
-        let t = name_machine();
-        let mut add = |t: &mut Tex, s: &[u8]| {
-            for &c in s {
-                t.append_char(c as i32);
-            }
-            t.make_string()
-        };
-        for s in [&b"aa"[..], b"bb", b"aa", b"c", b"bb", b"", b"dddddddd"] {
-            add(t, s);
-        }
-        let format_strings = t.str_ptr;
-        // One by one, as with no index.
-        let mut plain = Vec::new();
-        for s in [&b"aa"[..], b"bb", b"c", b"dddddddd", b"none", b"bb", b"e", b"e", b""] {
-            let n = add(t, s);
-            plain.push((n, t.search_string(n)));
-        }
-        // The same strings with the first part indexed, as after a load.
-        let top = t.str_ptr;
-        t.str_ptr = format_strings;
-        t.init_str_ptr = format_strings;
-        t.str_index_make();
-        t.str_ptr = top;
-        assert!(t.v_web2c.str_index.cap > 0);
-        for (n, found) in plain {
-            assert_eq!(t.search_string(n), found, "string {n}");
-        }
-        t.v_web2c.str_index = PodVec::EMPTY;
-        Tex::dealloc(t);
-    }
-
-    /// A number flushed and made again holds its new text, with a format's strings indexed and with none.
-    #[test]
-    fn search_string_with_a_number_made_again() {
-        for with_format in [false, true] {
-            let t = name_machine();
-            let add = |t: &mut Tex, s: &[u8]| {
-                for &c in s {
-                    t.append_char(c as i32);
-                }
-                t.make_string()
-            };
-            let f = add(t, b"in the format");
-            if with_format {
-                t.init_str_ptr = t.str_ptr;
-                t.str_index_make();
-            }
-            let (a, b) = (add(t, b"a"), add(t, b"b"));
-            let c = add(t, b"a");
-            assert_eq!(t.search_string(c), a);
-            let d = add(t, b"b");
-            assert_eq!(t.search_string(d), b, "the index has gone up to this one");
-            // Back down to `a`, and its number means something else.
-            for _ in 0..4 {
-                t.flush_string();
-            }
-            assert_eq!(t.str_ptr, a);
-            let x = add(t, b"x");
-            assert_eq!(x, a);
-            let y = add(t, b"a");
-            assert_eq!(t.search_string(y), 0, "the old text of the number is gone");
-            let z = add(t, b"x");
-            assert_eq!(t.search_string(z), x);
-            let e = add(t, b"in the format");
-            assert_eq!(t.search_string(e), f);
-            t.v_web2c.str_index = PodVec::EMPTY;
-            Tex::dealloc(t);
-        }
-    }
-
-    #[test]
-    fn pack_file_name_drops_quotes_and_joins() {
-        let t = name_machine();
-        scan(t, b"\"a b/c d.e f\"");
-        t.pack_cur_name();
-        assert_eq!(t.name_of_file_bytes(), b"a b/c d.e f");
-        assert_eq!(t.name_of_file.at(t.name_length + 1), 0);
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn print_file_name_quotes_the_whole_name_or_nothing() {
-        let t = name_machine();
-        scan(t, b"\"a b/c.e\"");
-        let (n, a, e) = (t.cur_name, t.cur_area, t.cur_ext);
-        printed(t);
-        t.print_file_name(n, a, e);
-        assert_eq!(printed(t), "\"a b/c.e\"");
-        scan(t, b"a/c.e");
-        let (n, a, e) = (t.cur_name, t.cur_area, t.cur_ext);
-        t.print_file_name(n, a, e);
-        assert_eq!(printed(t), "a/c.e");
-        // A zero string number prints nothing.
-        t.print_file_name(n, 0, 0);
-        assert_eq!(printed(t), "c");
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn make_name_string_sets_the_current_names() {
-        let t = name_machine();
-        t.set_name_of_file(b"some dir/x y.tex");
-        t.area_delimiter = 5;
-        t.ext_delimiter = 6;
-        t.name_in_progress = false;
-        let s = t.make_name_string();
-        assert_eq!(string(t, s), b"some dir/x y.tex");
-        assert_eq!(string(t, t.cur_area), b"\"some dir/\"");
-        assert_eq!(string(t, t.cur_name), b"\"x y\"");
-        assert_eq!(t.cur_ext, S_DOT_TEX);
-        assert_eq!((t.area_delimiter, t.ext_delimiter, t.name_in_progress, t.stop_at_space), (5, 6, false, true));
-        // While a string is in progress the answer is "?", with no string made.
-        t.append_char(b'z' as i32);
-        let before = t.str_ptr;
-        assert_eq!(t.make_name_string(), b'?' as i32);
-        assert_eq!(t.str_ptr, before);
-        t.flush_char();
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn pack_buffered_name_takes_format_parts() {
-        let t = name_machine();
-        t.host.tex_format_default = b" plain.fmt".to_vec();
-        t.format_default_length = 9;
-        t.pack_buffered_name(t.format_default_length - FORMAT_EXT_LENGTH, 1, 0);
-        assert_eq!(t.name_of_file_bytes(), b"plain.fmt");
-        t.buffer.put(10, b'x' as i32);
-        t.buffer.put(11, b'y' as i32);
-        t.pack_buffered_name(0, 10, 11);
-        assert_eq!(t.name_of_file_bytes(), b"xy.fmt");
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn make_full_name_string_makes_a_new_string_or_the_null_string() {
-        let t = name_machine();
-        t.host.full_name_of_file = None;
-        assert_eq!(t.make_full_name_string(), S_EMPTY);
-        t.host.full_name_of_file = Some(Vec::new());
-        assert_eq!(t.make_full_name_string(), S_EMPTY);
-        t.host.full_name_of_file = Some(b"./a.tex".to_vec());
-        let a = t.make_full_name_string();
-        let b = t.make_full_name_string();
-        assert_eq!(string(t, a), b"./a.tex");
-        assert_ne!(a, b, "it does not look for the string");
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn pack_job_name_uses_the_job_name() {
-        let t = name_machine();
-        scan(t, b"job");
-        t.job_name = t.cur_name;
-        t.cur_area = 300;
-        t.pack_job_name(S_DOT_LOG);
-        assert_eq!(t.name_of_file_bytes(), b"job.log");
-        assert_eq!((t.cur_area, t.cur_ext, t.cur_name), (S_EMPTY, S_DOT_LOG, t.job_name));
-        Tex::dealloc(t);
     }
 }

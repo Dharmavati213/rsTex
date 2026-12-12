@@ -51,7 +51,7 @@
 //! A checkpoint is pruned when another is published, the only moment the directory grows but for a chain of page records, which has its own moment: `cache_prune`.  `seen` has a fixed size, and what lands on an occupied slot replaces it.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
-#![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
+#![allow(non_snake_case, unused_mut, unused_imports)]
 
 use crate::access::*;
 use crate::consts::*;
@@ -67,8 +67,7 @@ pub mod pages;
 /// Added to an `eq_type` to arm a control sequence.  All commands are below it.
 pub const CK_ARMED: i32 = 0x80;
 const _: () = assert!(DATA < CK_ARMED);
-
-const FILE_MAGIC: u64 = 0x334b_4358_4554_5352; // "RSTEXCK3"
+const FILE_MAGIC: u64 = 0x344b_4358_4554_5352; // "RSTEXCK4"
 /// A run of zero pages shorter than this stays in the file: a read per span is not free.
 const ZERO_RUN: usize = 16 * 4096;
 const HEADER_LEN: usize = 56;
@@ -84,16 +83,17 @@ const SEEN_FILE: &[u8] = b"/seen";
 const SEEN_SLOTS: u64 = 1 << 12;
 /// A stat younger than this might not show a change made just after it: as `crates/kpse/src/index.rs`.
 const RACY_NS: i64 = 2_000_000_000;
+/// Bounds on directory listing checks for the lookup shortcut (matching `crates/rstex/src/stable.rs`).
+const MAX_LISTED: usize = 1 << 12;
+const MAX_DIRS: usize = 256;
 /// A preamble that read this much is worth a checkpoint at once.  Bytes and not the clock, which on a busy machine says ten times what it says on a quiet one, so that a run would decide by its
 /// neighbours.  What a preamble costs goes nearly with what it reads, and one that computes a lot from a little is only written a run later.
 const FIRST_SIGHT_BYTES: u64 = 200_000;
-
 const PENDING_DOCUMENT: i32 = 1;
 const PENDING_SYS: i32 = 2;
 const PENDING_SEED: i32 = 4;
 /// The library of tikz-cd is loading: `crate::native`.
 pub const PENDING_NATIVE: i32 = 8;
-
 /// The five reads of expl3's `\everyjob`, in order, then `\pdfcreationdate`.
 const SYS_NAMES: [&[u8]; 6] =
     [b"c_sys_minute_int", b"c_sys_hour_int", b"c_sys_day_int", b"c_sys_month_int", b"c_sys_year_int", b"c_sys_timestamp_str"];
@@ -105,7 +105,6 @@ const SYS_OFF: i32 = -1;
 const SEED_FILE: &[u8] = b"/pgfmathfunctions.random.code.tex";
 const SEED_NAME: &[u8] = b"pgfmath@rnd@z";
 const SEED_DONE: i32 = 3;
-
 /// What the key holds beyond the command line: the variables that `main_body` asks for, whose values are
 /// in the image, and those that make a search path or decide what a primitive answers.
 const CONFIG_VARS: &[&[u8]] = &[
@@ -187,10 +186,7 @@ struct ClosureHome {
 }
 
 /// A checkpoint's image as a later part of the run can look at it.
-pub(crate) struct CheckpointImage {
-    view: platform::FileView,
-    spans: Vec<(usize, usize, u64)>,
-}
+pub(crate) struct CheckpointImage { view: platform::FileView, spans: Vec<(usize, usize, u64)> }
 
 impl CheckpointImage {
     /// The bytes at this place in the image, with what a span leaves out as zero.  False if the file does not have what its spans say.
@@ -199,9 +195,7 @@ impl CheckpointImage {
         let end = at + out.len();
         let first = self.spans.partition_point(|s| s.1 <= at);
         for &(a, b, place) in &self.spans[first..] {
-            if a >= end {
-                break;
-            }
+            if a >= end { break; }
             let (x, y) = (a.max(at), b.min(end));
             let from = place as usize + (x - a);
             let Some(bytes) = self.view.as_slice().get(from..from + (y - x)) else { return false };
@@ -230,27 +224,17 @@ fn checkpoint_policy() -> Policy {
 impl HostState {
     /// `uexit`: a checkpoint in progress is published before the process ends.
     pub fn join(&mut self) {
-        if let Some(w) = self.worker.take() {
-            let _ = w.join();
-        }
+        if let Some(w) = self.worker.take() { let _ = w.join(); }
         self.pages_finish();
     }
 }
 
 // The meta part's bytes: all integers as 64 bits, little-endian as the image is, and everything with a length before it.
-fn put_u64(v: &mut Vec<u8>, x: u64) {
-    v.extend_from_slice(&x.to_le_bytes());
-}
-fn put_bytes(v: &mut Vec<u8>, b: &[u8]) {
-    put_u64(v, b.len() as u64);
-    v.extend_from_slice(b);
-}
+fn put_u64(v: &mut Vec<u8>, x: u64) { v.extend_from_slice(&x.to_le_bytes()); }
+fn put_bytes(v: &mut Vec<u8>, b: &[u8]) { put_u64(v, b.len() as u64); v.extend_from_slice(b); }
 fn put_opt(v: &mut Vec<u8>, b: Option<&[u8]>) {
     match b {
-        Some(b) => {
-            v.push(1);
-            put_bytes(v, b);
-        }
+        Some(b) => { v.push(1); put_bytes(v, b); }
         None => v.push(0),
     }
 }
@@ -283,28 +267,15 @@ impl<'a> In<'a> {
         self.p = e;
         Some(s)
     }
-    fn u8(&mut self) -> Option<u8> {
-        Some(self.take(1)?[0])
-    }
-    fn u64(&mut self) -> Option<u64> {
-        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
-    }
-    fn i32(&mut self) -> Option<i32> {
-        Some(self.u64()? as i32)
-    }
-    fn bytes(&mut self) -> Option<&'a [u8]> {
-        let n = self.u64()? as usize;
-        self.take(n)
-    }
-    fn vec(&mut self) -> Option<Vec<u8>> {
-        Some(self.bytes()?.to_vec())
-    }
+    fn u8(&mut self) -> Option<u8> { Some(self.take(1)?[0]) }
+    fn u64(&mut self) -> Option<u64> { Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?)) }
+    fn i32(&mut self) -> Option<i32> { Some(self.u64()? as i32) }
+    fn bytes(&mut self) -> Option<&'a [u8]> { let n = self.u64()? as usize; self.take(n) }
+    fn vec(&mut self) -> Option<Vec<u8>> { Some(self.bytes()?.to_vec()) }
     /// How many of something follow: each takes a byte at least, so a count that says more is a lie, which must not reach an allocation.
     fn count(&mut self) -> Option<usize> {
         let n = self.u64()? as usize;
-        if n <= self.b.len() - self.p { Some(n) } else { None }
-    }
-    fn opt(&mut self) -> Option<Option<Vec<u8>>> {
+        if n <= self.b.len() - self.p { Some(n) } else { None } } fn opt(&mut self) -> Option<Option<Vec<u8>>> {
         Some(if self.u8()? == 1 { Some(self.vec()?) } else { None })
     }
     fn stat(&mut self) -> Option<Option<FileStat>> {
@@ -353,21 +324,14 @@ impl Observation {
                 put_opt(v, value.as_deref());
                 v.push(*cnf as u8);
             }
-            Observation::Output { path } => {
-                v.push(5);
-                put_bytes(v, path);
-            }
+            Observation::Output { path } => { v.push(5); put_bytes(v, path); }
         }
     }
 
     /// What makes this the same preamble as last time, whatever a stat says: `touch` changes no preamble, and an edit of the body changes the stat of the main file.
     fn identity(&self, v: &mut Vec<u8>) {
         match self {
-            Observation::Read { path, hash, prefix, .. } => {
-                put_bytes(v, path);
-                put_u64(v, *hash);
-                put_u64(v, prefix.map_or(u64::MAX, |p| p));
-            }
+            Observation::Read { path, hash, prefix, .. } => { put_bytes(v, path); put_u64(v, *hash); put_u64(v, prefix.map_or(u64::MAX, |p| p)); }
             Observation::Stat { path, .. } => put_bytes(v, path),
             _ => self.encode(v),
         }
@@ -404,22 +368,15 @@ pub fn xxh64(data: &[u8], seed: u64) -> u64 {
     const P4: u64 = 0x85EBCA77C2B2AE63;
     const P5: u64 = 0x27D4EB2F165667C5;
     #[inline(always)]
-    fn round(acc: u64, w: u64) -> u64 {
-        acc.wrapping_add(w.wrapping_mul(P2)).rotate_left(31).wrapping_mul(P1)
-    }
+    fn round(acc: u64, w: u64) -> u64 { acc.wrapping_add(w.wrapping_mul(P2)).rotate_left(31).wrapping_mul(P1) }
     #[inline(always)]
-    fn word(b: &[u8]) -> u64 {
-        u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]])
-    }
+    fn word(b: &[u8]) -> u64 { u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]) }
     #[inline(always)]
-    fn merge(h: u64, v: u64) -> u64 {
-        (h ^ round(0, v)).wrapping_mul(P1).wrapping_add(P4)
-    }
+    fn merge(h: u64, v: u64) -> u64 { (h ^ round(0, v)).wrapping_mul(P1).wrapping_add(P4) }
     let mut h;
     let mut stripes = data.chunks_exact(32);
     if data.len() >= 32 {
-        let (mut a, mut b, mut c, mut d) =
-            (seed.wrapping_add(P1).wrapping_add(P2), seed.wrapping_add(P2), seed, seed.wrapping_sub(P1));
+        let (mut a, mut b, mut c, mut d) = (seed.wrapping_add(P1).wrapping_add(P2), seed.wrapping_add(P2), seed, seed.wrapping_sub(P1));
         for s in &mut stripes {
             a = round(a, word(&s[0..8]));
             b = round(b, word(&s[8..16]));
@@ -428,24 +385,18 @@ pub fn xxh64(data: &[u8], seed: u64) -> u64 {
         }
         h = a.rotate_left(1).wrapping_add(b.rotate_left(7)).wrapping_add(c.rotate_left(12)).wrapping_add(d.rotate_left(18));
         h = merge(merge(merge(merge(h, a), b), c), d);
-    } else {
-        h = seed.wrapping_add(P5);
-    }
+    } else { h = seed.wrapping_add(P5); }
     h = h.wrapping_add(data.len() as u64);
     let rest = stripes.remainder();
     let mut words = rest.chunks_exact(8);
-    for w in &mut words {
-        h = (h ^ round(0, word(w))).rotate_left(27).wrapping_mul(P1).wrapping_add(P4);
-    }
+    for w in &mut words { h = (h ^ round(0, word(w))).rotate_left(27).wrapping_mul(P1).wrapping_add(P4); }
     let rest = words.remainder();
     let mut fours = rest.chunks_exact(4);
     for w in &mut fours {
         let x = u32::from_le_bytes([w[0], w[1], w[2], w[3]]) as u64;
         h = (h ^ x.wrapping_mul(P1)).rotate_left(23).wrapping_mul(P2).wrapping_add(P3);
     }
-    for &b in fours.remainder() {
-        h = (h ^ (b as u64).wrapping_mul(P5)).rotate_left(11).wrapping_mul(P1);
-    }
+    for &b in fours.remainder() { h = (h ^ (b as u64).wrapping_mul(P5)).rotate_left(11).wrapping_mul(P1); }
     h ^= h >> 33;
     h = h.wrapping_mul(P2);
     h ^= h >> 29;
@@ -461,10 +412,7 @@ pub fn image_sum(data: &[u8], seed: u64) -> u64 {
     let whole = data.len() & !31;
     platform::fletcher_stripes(&data[..whole], &mut a, &mut b);
     let mut out = [0u8; 72];
-    for k in 0..4 {
-        out[8 * k..8 * k + 8].copy_from_slice(&a[k].to_le_bytes());
-        out[32 + 8 * k..40 + 8 * k].copy_from_slice(&b[k].to_le_bytes());
-    }
+    for k in 0..4 { out[8 * k..8 * k + 8].copy_from_slice(&a[k].to_le_bytes()); out[32 + 8 * k..40 + 8 * k].copy_from_slice(&b[k].to_le_bytes()); }
     out[64..72].copy_from_slice(&xxh64(&data[whole..], data.len() as u64).to_le_bytes());
     xxh64(&out, seed)
 }
@@ -475,9 +423,7 @@ pub(crate) fn stamp_is_settled(s: &FileStat) -> bool {
 }
 
 /// A path as the log compares it: `./gen.tex` is `gen.tex`.
-fn path_norm(p: &[u8]) -> &[u8] {
-    p.strip_prefix(b"./").unwrap_or(p)
-}
+fn path_norm(p: &[u8]) -> &[u8] { p.strip_prefix(b"./").unwrap_or(p) }
 
 impl World {
     /// `read_unrecorded`'s entry in the log.  A file is hashed where it is in hand; a format, which is large and written once,
@@ -495,12 +441,10 @@ impl World {
     pub(crate) fn checkpoint_note_read_hash(&mut self, path: &[u8], stat: Option<FileStat>, hash: Option<u64>, is_format: bool) {
         let stat = if hash.is_some() { stat } else { None };
         // Asking it again would take from it what the rest of the run has to read.
-        if stat.as_ref().is_some_and(|s| !s.regular) {
-            self.mark_taint_because(Taint::Hard, "a read of what is not a regular file");
-        }
-        let n = path_norm(path);
-        if self.open_outputs.iter().any(|o| path_norm(o) == n) {
-            self.mark_taint_because(Taint::Hard, "a file read while the run writes it");
+        if stat.as_ref().is_some_and(|s| !s.regular) { self.mark_taint_because(Taint::Hard, "a read of what is not a regular file"); }
+        if !self.open_outputs.is_empty() {
+            let n = path_norm(path);
+            if self.open_outputs.iter().any(|o| path_norm(o) == n) { self.mark_taint_because(Taint::Hard, "a file read while the run writes it"); }
         }
         let (hash, kind) = match hash {
             Some(_) if is_format => (0, ReadKind::Format),
@@ -517,24 +461,20 @@ impl World {
     }
 
     /// `\openout`: the journal of the stream is on, and from now on a read of this file would see a part of it.
-    pub(crate) fn checkpoint_note_open_out(&mut self, path: &[u8]) {
-        self.open_outputs.push(path.to_vec());
-        self.written.push(path.to_vec());
-    }
-
+    pub(crate) fn checkpoint_note_open_out(&mut self, path: &[u8]) { self.open_outputs.push(path.to_vec()); self.written.push(path.to_vec()); }
     /// The stream is closed, and what it held is for the log: a later read of it is answered by the journal.
     pub(crate) fn checkpoint_note_close_out(&mut self, path: &[u8], bytes: Vec<u8>) {
-        if let Some(k) = self.open_outputs.iter().position(|o| o == path) {
-            self.open_outputs.remove(k);
-        }
+        if let Some(k) = self.open_outputs.iter().position(|o| o == path) { self.open_outputs.remove(k); }
         self.log.push(Observation::Output { path: path.to_vec() });
         self.closed_outputs.push((path.to_vec(), bytes));
     }
 
     /// True if the run has written this file: its stat is its own doing.
     pub(crate) fn checkpoint_is_written(&self, path: &[u8]) -> bool {
-        let n = path_norm(path);
-        self.written.iter().any(|o| path_norm(o) == n)
+        !self.written.is_empty() && {
+            let n = path_norm(path);
+            self.written.iter().any(|o| path_norm(o) == n)
+        }
     }
 
     /// Stops recording, and frees what it held.
@@ -563,14 +503,10 @@ pub fn checkpoint_config(cli: &[u8]) -> Option<Vec<u8>> {
     let cwd = std::env::current_dir().ok()?;
     put_bytes(&mut c, &platform::path_to_bytes(&cwd));
     put_bytes(&mut c, cli);
-    for v in CONFIG_ENV {
-        put_opt(&mut c, platform::env_var(v).as_deref());
-    }
+    for v in CONFIG_ENV { put_opt(&mut c, platform::env_var(v).as_deref()); }
     // Whether it is set decides between the two ways of telling time; its value is the clock, which a restore refreshes.
     c.push(platform::env_var(b"SOURCE_DATE_EPOCH").is_some() as u8);
-    for v in CONFIG_VARS {
-        put_opt(&mut c, rstex_kpse::var_value(v).as_deref());
-    }
+    rstex_kpse::write_var_values(CONFIG_VARS, &mut c);
     Some(c)
 }
 
@@ -588,9 +524,7 @@ impl Key {
     fn seen(&self) -> [u64; 2] {
         let mut b = [0u8; 16];
         let path = platform::path_from_bytes(&[&self.dir[..], SEEN_FILE].concat());
-        if !rstex_kpse::open_private(&path).is_some_and(|f| platform::read_exact_at(&f, (self.hash % SEEN_SLOTS) * 16, &mut b)) {
-            return [0, 0];
-        }
+        if !rstex_kpse::open_private(&path).is_some_and(|f| platform::read_exact_at(&f, (self.hash % SEEN_SLOTS) * 16, &mut b)) { return [0, 0]; }
         [u64::from_le_bytes(b[..8].try_into().unwrap_or_default()), u64::from_le_bytes(b[8..].try_into().unwrap_or_default())]
     }
 
@@ -601,9 +535,7 @@ impl Key {
         let Some(mut f) = rstex_kpse::open_private_to_update(&path) else { return };
         let mut write = || -> std::io::Result<()> {
             // Whole from the start, and with holes where the system has them, so that any slot can be read.
-            if f.metadata()?.len() != SEEN_SLOTS * 16 {
-                f.set_len(SEEN_SLOTS * 16)?;
-            }
+            if f.metadata()?.len() != SEEN_SLOTS * 16 { f.set_len(SEEN_SLOTS * 16)?; }
             f.seek(std::io::SeekFrom::Start((self.hash % SEEN_SLOTS) * 16 + word * 8))?;
             f.write_all(&value.to_le_bytes())
         };
@@ -612,12 +544,7 @@ impl Key {
 }
 
 /// What says that a checkpoint, with this stat and this sum, has been read back whole: only a change to the file, which the stat would show, could undo that.
-fn seal_of(stat: &Option<FileStat>, image_hash: u64) -> u64 {
-    let mut v = Vec::with_capacity(64);
-    put_stat(&mut v, stat);
-    xxh64(&v, image_hash) | 1
-}
-
+fn seal_of(stat: &Option<FileStat>, image_hash: u64) -> u64 { let mut v = Vec::with_capacity(64); put_stat(&mut v, stat); xxh64(&v, image_hash) | 1 }
 /// What came of looking for a checkpoint.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Restored {
@@ -631,12 +558,63 @@ pub enum Restored {
     Yes,
 }
 
+/// A disk directory recorded when saving a checkpoint, for validating lookups without calling `kpse::find_file`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct DirCheck {
+    path: Vec<u8>,
+    stamp: rstex_kpse::Stamp,
+    settled: bool,
+    list: Option<u64>,
+}
+
+/// A hash of the sorted entry names in `dir`, or `None` if unreadable or larger than `MAX_LISTED`.
+fn dir_listing(dir: &[u8]) -> Option<u64> {
+    let rd = std::fs::read_dir(platform::path_from_bytes(dir)).ok()?;
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    for e in rd.flatten() {
+        names.push(platform::path_to_bytes(std::path::Path::new(&e.file_name())));
+        if names.len() > MAX_LISTED { return None; }
+    }
+    names.sort_unstable();
+    let mut joined = Vec::with_capacity(names.iter().map(|n| n.len() + 1).sum());
+    for n in &names { joined.extend_from_slice(n); joined.push(0); }
+    Some(xxh64(&joined, 0))
+}
+
+/// True if a lookup name has no path separators, `$` or `~` expansions, or `..`, so its answer can come only from the searched disk directories and databases.
+fn name_goes_by_listing(name: &[u8]) -> bool { !name.iter().any(|c| matches!(c, b'/' | b'\\' | b'$' | b'~')) && !name.windows(2).any(|w| w == b"..") }
+/// Strips trailing `/` (keeping `"/"`) so `.` and `./` or `/a/` and `/a` compare equal.
+fn dir_norm(d: &[u8]) -> &[u8] {
+    let mut s = d;
+    while s.len() > 1 && s.ends_with(b"/") { s = &s[..s.len() - 1]; }
+    s
+}
+
+/// Parent directory of `p`, normalized via [`dir_norm`].
+fn parent_dir(p: &[u8]) -> &[u8] {
+    match p.iter().rposition(|&c| c == b'/' || (platform::DOSISH && c == b'\\')) {
+        Some(0) => b"/",
+        Some(k) => dir_norm(&p[..k]),
+        None => b".",
+    }
+}
+
+/// Basename of `p` after the last directory separator.
+fn base_name(p: &[u8]) -> &[u8] {
+    match p.iter().rposition(|&c| c == b'/' || (platform::DOSISH && c == b'\\')) {
+        Some(k) => &p[k + 1..],
+        None => p,
+    }
+}
+
 /// The meta part.
 struct Meta {
     config: Vec<u8>,
     log: Vec<Observation>,
     paths: Vec<(i32, Vec<u8>)>,
     databases: Vec<(Vec<u8>, Option<FileStat>)>,
+    /// Searched disk directories across formats seen in `Observation::Lookup`, or `None` if too many (`> MAX_DIRS`).
+    dirs: Option<Vec<DirCheck>>,
     /// YYYYMMDD, or 0 if the preamble read no date.
     date_key: i32,
     /// `(slot, path, position)`.
@@ -663,31 +641,30 @@ impl Meta {
         let mut v = Vec::with_capacity(1 << 16);
         put_bytes(&mut v, &self.config);
         put_u64(&mut v, self.log.len() as u64);
-        for o in &self.log {
-            o.encode(&mut v);
-        }
+        for o in &self.log { o.encode(&mut v); }
         put_u64(&mut v, self.paths.len() as u64);
-        for (f, p) in &self.paths {
-            put_u64(&mut v, *f as u64);
-            put_bytes(&mut v, p);
-        }
+        for (f, p) in &self.paths { put_u64(&mut v, *f as u64); put_bytes(&mut v, p); }
         put_u64(&mut v, self.databases.len() as u64);
-        for (p, s) in &self.databases {
-            put_bytes(&mut v, p);
-            put_stat(&mut v, s);
+        for (p, s) in &self.databases { put_bytes(&mut v, p); put_stat(&mut v, s); }
+        match &self.dirs {
+            Some(dirs) => {
+                v.push(1);
+                put_u64(&mut v, dirs.len() as u64);
+                for d in dirs {
+                    put_bytes(&mut v, &d.path);
+                    for x in d.stamp { put_u64(&mut v, x); }
+                    v.push(d.settled as u8);
+                    v.push(d.list.is_some() as u8);
+                    put_u64(&mut v, d.list.unwrap_or(0));
+                }
+            }
+            None => v.push(0),
         }
         put_u64(&mut v, self.date_key as u64);
         put_u64(&mut v, self.inputs.len() as u64);
-        for (s, p, pos) in &self.inputs {
-            put_u64(&mut v, *s as u64);
-            put_bytes(&mut v, p);
-            put_u64(&mut v, *pos);
-        }
+        for (s, p, pos) in &self.inputs { put_u64(&mut v, *s as u64); put_bytes(&mut v, p); put_u64(&mut v, *pos); }
         put_u64(&mut v, self.closed.len() as u64);
-        for (p, b) in &self.closed {
-            put_bytes(&mut v, p);
-            put_bytes(&mut v, b);
-        }
+        for (p, b) in &self.closed { put_bytes(&mut v, p); put_bytes(&mut v, b); }
         put_u64(&mut v, self.outputs.len() as u64);
         for (s, p, b, waiting) in &self.outputs {
             put_u64(&mut v, *s as u64);
@@ -698,11 +675,7 @@ impl Meta {
         put_bytes(&mut v, &self.term);
         for x in [&self.recorder, &self.pdf, &self.synctex] {
             match x {
-                Some((n, b)) => {
-                    v.push(1);
-                    put_bytes(&mut v, n);
-                    put_bytes(&mut v, b);
-                }
+                Some((n, b)) => { v.push(1); put_bytes(&mut v, n); put_bytes(&mut v, b); }
                 None => v.push(0),
             }
         }
@@ -716,35 +689,37 @@ impl Meta {
         let config = r.vec()?;
         let n = r.count()?;
         let mut log = Vec::with_capacity(n);
-        for _ in 0..n {
-            log.push(Observation::decode(&mut r)?);
-        }
+        for _ in 0..n { log.push(Observation::decode(&mut r)?); }
         let n = r.count()?;
         let mut paths = Vec::with_capacity(n);
-        for _ in 0..n {
-            paths.push((r.i32()?, r.vec()?));
-        }
+        for _ in 0..n { paths.push((r.i32()?, r.vec()?)); }
         let n = r.count()?;
         let mut databases = Vec::with_capacity(n);
-        for _ in 0..n {
-            databases.push((r.vec()?, r.stat()?));
-        }
+        for _ in 0..n { databases.push((r.vec()?, r.stat()?)); }
+        let dirs = if r.u8()? == 1 {
+            let n = r.count()?;
+            let mut v = Vec::with_capacity(n);
+            for _ in 0..n {
+                let path = r.vec()?;
+                let mut stamp: rstex_kpse::Stamp = [0; 5];
+                for x in stamp.iter_mut() { *x = r.u64()?; }
+                let settled = r.u8()? == 1;
+                let has_list = r.u8()? == 1;
+                let list_val = r.u64()?;
+                v.push(DirCheck { path, stamp, settled, list: if has_list { Some(list_val) } else { None } });
+            }
+            Some(v)
+        } else { None };
         let date_key = r.i32()?;
         let n = r.count()?;
         let mut inputs = Vec::with_capacity(n);
-        for _ in 0..n {
-            inputs.push((r.i32()?, r.vec()?, r.u64()?));
-        }
+        for _ in 0..n { inputs.push((r.i32()?, r.vec()?, r.u64()?)); }
         let n = r.count()?;
         let mut closed = Vec::with_capacity(n);
-        for _ in 0..n {
-            closed.push((r.vec()?, r.vec()?));
-        }
+        for _ in 0..n { closed.push((r.vec()?, r.vec()?)); }
         let n = r.count()?;
         let mut outputs = Vec::with_capacity(n);
-        for _ in 0..n {
-            outputs.push((r.i32()?, r.vec()?, r.vec()?, r.u64()?));
-        }
+        for _ in 0..n { outputs.push((r.i32()?, r.vec()?, r.vec()?, r.u64()?)); }
         let term = r.vec()?;
         let recorder = if r.u8()? == 1 { Some((r.vec()?, r.vec()?)) } else { None };
         let pdf = if r.u8()? == 1 { Some((r.vec()?, r.vec()?)) } else { None };
@@ -753,18 +728,13 @@ impl Meta {
         let synctex_root = r.opt()?;
         let n = r.count()?;
         let mut spans = Vec::with_capacity(n);
-        for _ in 0..n {
-            spans.push((r.u64()?, r.u64()?));
-        }
-        Some(Meta { config, log, paths, databases, date_key, inputs, closed, outputs, term, recorder, pdf, full_name_of_file, synctex, synctex_root, spans })
+        for _ in 0..n { spans.push((r.u64()?, r.u64()?)); }
+        Some(Meta { config, log, paths, databases, dirs, date_key, inputs, closed, outputs, term, recorder, pdf, full_name_of_file, synctex, synctex_root, spans })
     }
 }
 
 /// The sections a checkpoint holds: all of them, less INITEX's scratch arrays that a run from a format never touches.
-fn ck_section(s: &PodSection) -> bool {
-    !matches!(s.name, "trie_op_hash" | "trie_op_lang" | "trie_op_val")
-}
-
+fn ck_section(s: &PodSection) -> bool { !matches!(s.name, "trie_op_hash" | "trie_op_lang" | "trie_op_val") }
 /// `hhmm` and the rest, as §562 prints them.
 fn log_date(day: i32, month: i32, year: i32, time: i32) -> Vec<u8> {
     let mut v = format!("{} ", day).into_bytes();
@@ -800,85 +770,51 @@ fn cache_prune(dir: &[u8], bound: u64) {
         if m.is_dir() {
             if path.extension().is_some_and(|x| x == "pg") {
                 let (n, stamp) = pages::chain_size(&path);
-                if (is_old(stamp, CACHE_MAX_AGE) || !path.with_extension("ck").exists()) && pages::chain_remove(&path) {
-                    continue;
-                }
+                if (is_old(stamp, CACHE_MAX_AGE) || !path.with_extension("ck").exists()) && pages::chain_remove(&path) { continue; }
                 total += n;
                 files.push((stamp, n, path));
             }
             continue;
         }
         let is_tmp = path.extension().is_some_and(|x| x == "tmp");
-        if !m.is_file() || name.as_encoded_bytes() == &SEEN_FILE[1..] {
-            continue;
-        }
+        if !m.is_file() || name.as_encoded_bytes() == &SEEN_FILE[1..] { continue; }
         // What is beside a checkpoint goes with it.
-        if path.extension().is_some_and(|x| x == "cl") && !path.with_extension("ck").exists() && std::fs::remove_file(&path).is_ok() {
-            continue;
-        }
-        if is_old(m.modified().ok(), if is_tmp { STALE_TMP } else { CACHE_MAX_AGE }) && std::fs::remove_file(&path).is_ok() {
-            continue;
-        }
+        if path.extension().is_some_and(|x| x == "cl") && !path.with_extension("ck").exists() && std::fs::remove_file(&path).is_ok() { continue; }
+        if is_old(m.modified().ok(), if is_tmp { STALE_TMP } else { CACHE_MAX_AGE }) && std::fs::remove_file(&path).is_ok() { continue; }
         total += m.len();
         files.push((m.modified().ok(), m.len(), path));
     }
-    if total <= bound {
-        return;
-    }
-    files.sort_by_key(|f| f.0);
-    for k in 0..files.len() {
-        if total <= bound {
-            break;
-        }
-        let (n, p) = (files[k].1, files[k].2.clone());
-        if p.extension().is_some_and(|x| x == "pg") {
-            if p.exists() && pages::chain_remove(&p) {
-                total -= n;
-            }
-        } else if std::fs::remove_file(&p).is_ok() {
+    if total <= bound { return; } files.sort_by_key(|f| f.0); for k in 0..files.len() {
+        if total <= bound { break; } let (n, p) = (files[k].1, files[k].2.clone()); if p.extension().is_some_and(|x| x == "pg") {
+            if p.exists() && pages::chain_remove(&p) { total -= n; } } else if std::fs::remove_file(&p).is_ok() {
             total -= n;
             // Nothing can use its chain now.
             let chain = p.with_extension("pg");
             if let Some(c) = files.iter().find(|f| f.2 == chain) {
                 let n = c.1;
-                if pages::chain_remove(&chain) {
-                    total -= n;
-                }
+                if pages::chain_remove(&chain) { total -= n; }
             }
         }
     }
 }
 
 /// True if these bytes are all zero.
-fn all_zero(b: &[u8]) -> bool {
-    b.chunks(64).all(|c| c.iter().fold(0, |x, &y| x | y) == 0)
-}
-
+fn all_zero(b: &[u8]) -> bool { b.chunks(64).all(|c| c.iter().fold(0, |x, &y| x | y) == 0) }
 /// `(start, end)` in `b`, which holds a section, of what is left without its long runs of zero pages.
 fn nonzero_spans(b: &[u8]) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut start = 0;
     let mut k = 0;
     while k + ZERO_RUN <= b.len() {
-        if !all_zero(&b[k..k + 4096]) {
-            k += 4096;
-            continue;
-        }
+        if !all_zero(&b[k..k + 4096]) { k += 4096; continue; }
         let mut e = k + 4096;
-        while e + 4096 <= b.len() && all_zero(&b[e..e + 4096]) {
-            e += 4096;
-        }
-        if e - k >= ZERO_RUN {
-            if k > start {
-                spans.push((start, k));
-            }
+        while e + 4096 <= b.len() && all_zero(&b[e..e + 4096]) { e += 4096; } if e - k >= ZERO_RUN {
+            if k > start { spans.push((start, k)); }
             start = e;
         }
         k = e;
     }
-    if b.len() > start {
-        spans.push((start, b.len()));
-    }
+    if b.len() > start { spans.push((start, b.len())); }
     spans
 }
 
@@ -905,32 +841,19 @@ impl WriteJob {
             let b = &img[at..at + n];
             // The prefix was not zero when the run began: the driver has been there.
             let parts = if i == 0 { vec![(0, n)] } else { nonzero_spans(b) };
-            for (x, y) in parts {
-                image_hash = image_sum(&b[x..y], image_hash);
-                spans.push((start + x, start + y));
-                in_buf.push((at + x, at + y));
-            }
+            for (x, y) in parts { image_hash = image_sum(&b[x..y], image_hash); spans.push((start + x, start + y)); in_buf.push((at + x, at + y)); }
             at += n;
         }
         put_u64(&mut self.meta, spans.len() as u64);
-        for (x, y) in &spans {
-            put_u64(&mut self.meta, *x as u64);
-            put_u64(&mut self.meta, *y as u64);
-        }
+        for (x, y) in &spans { put_u64(&mut self.meta, *x as u64); put_u64(&mut self.meta, *y as u64); }
         let meta_hash = xxh64(&self.meta, 0);
         // Where each span goes in the file: the reader works it out in the same way.
         let start = (HEADER_LEN + self.meta.len()) as u64;
         let mut place = start;
         let mut pads = Vec::with_capacity(spans.len());
-        for &(x, y) in &spans {
-            let pad = crate::image::image_padding(place, x, y - x);
-            pads.push(pad as usize);
-            place += pad + (y - x) as u64;
-        }
+        for &(x, y) in &spans { let pad = crate::image::image_padding(place, x, y - x); pads.push(pad as usize); place += pad + (y - x) as u64; }
         let image_len = place - start;
-        if !rstex_kpse::may_write_file_of(place) {
-            return;
-        }
+        if !rstex_kpse::may_write_file_of(place) { return; }
         let mut h = Vec::with_capacity(HEADER_LEN);
         put_u64(&mut h, FILE_MAGIC);
         put_u64(&mut h, self.meta.len() as u64);
@@ -946,17 +869,12 @@ impl WriteJob {
             let mut f = rstex_kpse::create_private(&platform::path_from_bytes(&tmp))?;
             f.write_all(&h)?;
             f.write_all(&self.meta)?;
-            for (&(x, y), &pad) in in_buf.iter().zip(&pads) {
-                f.write_all(&[0; 1 << 14][..pad])?;
-                f.write_all(&img[x..y])?;
-            }
+            for (&(x, y), &pad) in in_buf.iter().zip(&pads) { f.write_all(&[0; 1 << 14][..pad])?; f.write_all(&img[x..y])?; }
             Ok(())
         };
         if write().is_ok() && platform::publish(&tmp, &self.path).is_ok() {
             cache_prune(&self.dir, self.bound);
-        } else {
-            let _ = std::fs::remove_file(platform::path_from_bytes(&tmp));
-        }
+        } else { let _ = std::fs::remove_file(platform::path_from_bytes(&tmp)); }
     }
 }
 
@@ -991,9 +909,7 @@ impl Tex {
     /// A control sequence by name, or `None`.  `buffer` from `first` on is free, as for `\csname`.
     fn checkpoint_find_cs(&mut self, name: &[u8]) -> Option<i32> {
         let first = self.first;
-        if first as usize + name.len() >= self.buf_size as usize {
-            return None;
-        }
+        if first as usize + name.len() >= self.buf_size as usize { return None; }
         self.buffer.as_mut_slice()[first as usize..first as usize + name.len()].copy_from_slice(name);
         let p = self.id_lookup(first, name.len() as i32);
         if p == UNDEFINED_CONTROL_SEQUENCE { None } else { Some(p) }
@@ -1001,51 +917,32 @@ impl Tex {
 
     fn checkpoint_arm_cs(&mut self, cs: i32) {
         let t = self.eq_type(cs);
-        if t < CK_ARMED {
-            self.set_eq_type(cs, t + CK_ARMED);
-        }
+        if t < CK_ARMED { self.set_eq_type(cs, t + CK_ARMED); }
     }
 
     fn checkpoint_disarm_cs(&mut self, cs: i32) {
         let t = self.eq_type(cs);
-        if t >= CK_ARMED {
-            self.set_eq_type(cs, t - CK_ARMED);
-        }
+        if t >= CK_ARMED { self.set_eq_type(cs, t - CK_ARMED); }
     }
 
     fn checkpoint_disarm_all(&mut self) {
         let d = self.v_image.ck.document_cs;
-        if d != 0 {
-            self.checkpoint_disarm_cs(d);
-        }
-        for k in 0..6 {
+        if d != 0 { self.checkpoint_disarm_cs(d); } for k in 0..6 {
             let c = self.v_image.ck.sys_cs[k];
-            if c != 0 {
-                self.checkpoint_disarm_cs(c);
-            }
+            if c != 0 { self.checkpoint_disarm_cs(c); }
         }
         let s = self.v_image.ck.seed_cs;
-        if s != 0 {
-            self.checkpoint_disarm_cs(s);
-        }
+        if s != 0 { self.checkpoint_disarm_cs(s); }
         let i = self.v_image.ck.ignore_cs;
-        if i != 0 {
-            self.checkpoint_disarm_cs(i);
-        }
+        if i != 0 { self.checkpoint_disarm_cs(i); }
     }
 
     /// §1517, after the format: `\document` is armed, and the names of the whitelisted reads looked up.  With no `\document`
     /// this run cannot take a checkpoint, so it stops recording here.
     pub fn checkpoint_arm(&mut self) {
-        if !self.host.world.recording {
-            return;
-        }
-        let d = match self.checkpoint_find_cs(b"document") {
+        if !self.host.world.recording { return; } let d = match self.checkpoint_find_cs(b"document") {
             Some(d) if self.eq_type(d) >= CALL && self.eq_type(d) < END_TEMPLATE => d,
-            _ => {
-                self.checkpoint_abandon("the format has no macro \\document");
-                return;
-            }
+            _ => { self.checkpoint_abandon("the format has no macro \\document"); return; }
         };
         self.v_image.ck.document_cs = d;
         self.checkpoint_arm_cs(d);
@@ -1054,11 +951,7 @@ impl Tex {
         for k in 0..6 {
             match self.checkpoint_find_cs(SYS_NAMES[k]) {
                 Some(c) => self.v_image.ck.sys_cs[k as i32] = c,
-                None => {
-                    self.v_image.ck.sys_state = SYS_OFF;
-                    self.v_image.ck.sys_cs = A([0; 6]);
-                    break;
-                }
+                None => { self.v_image.ck.sys_state = SYS_OFF; self.v_image.ck.sys_cs = A([0; 6]); break; }
             }
         }
     }
@@ -1079,32 +972,21 @@ impl Tex {
         self.synctex_journal_off();
         self.host.checkpoint.term_journal = None;
         self.host.checkpoint.key = None;
-        for s in self.host.files.iter_mut() {
-            if let Slot::Out(o) = s {
-                o.journal = None;
-            }
-        }
+        for s in self.host.files.iter_mut() { if let Slot::Out(o) = s { o.journal = None; } }
     }
 
     /// True if `\everyjob` is on the input stack.
     fn checkpoint_in_everyjob(&self) -> bool {
-        if self.state() == TOKEN_LIST && self.token_type() == EVERY_JOB_TEXT {
-            return true;
-        }
-        for k in 0..self.input_ptr {
+        if self.state() == TOKEN_LIST && self.token_type() == EVERY_JOB_TEXT { return true; } for k in 0..self.input_ptr {
             let r = self.input_stack[k];
-            if r.state_field == TOKEN_LIST && r.index_field == EVERY_JOB_TEXT {
-                return true;
-            }
+            if r.state_field == TOKEN_LIST && r.index_field == EVERY_JOB_TEXT { return true; }
         }
         false
     }
 
     /// True if the next token comes straight from pgfmath's random number file in a tree: the seed's own site.
     fn checkpoint_in_seed_file(&mut self) -> bool {
-        if self.state() == TOKEN_LIST || self.name() <= 17 {
-            return false;
-        }
+        if self.state() == TOKEN_LIST || self.name() <= 17 { return false; }
         let name = self.make_cstring(self.name());
         name.ends_with(SEED_FILE) && platform::is_absolute(&name) && rstex_kpse::with_global(|k| k.in_database_tree(&name))
     }
@@ -1115,16 +997,10 @@ impl Tex {
         let recording = self.host.world.recording;
         if !recording && self.host.checkpoint.page.verifying() {
             let (sys, seed) = (self.v_image.ck.sys_state, self.v_image.ck.seed_state);
-            if !(0..5).contains(&sys) && seed != 1 && m != INT_BASE + TIME_CODE {
-                self.v_image.ck.date_read = true;
-            }
+            if !(0..5).contains(&sys) && seed != 1 && m != INT_BASE + TIME_CODE { self.v_image.ck.date_read = true; }
             return;
         }
-        if !recording {
-            return;
-        }
-        let state = self.v_image.ck.sys_state;
-        if (0..5).contains(&state) && self.checkpoint_in_everyjob() {
+        if !recording { return; } let state = self.v_image.ck.sys_state; if (0..5).contains(&state) && self.checkpoint_in_everyjob() {
             if self.v_image.ck.pending & PENDING_SYS == 0 && SYS_READS[state as usize] == m && !self.checkpoint_tracing() {
                 self.v_image.ck.sys_value = match state {
                     0 => self.time() % 60,
@@ -1134,9 +1010,7 @@ impl Tex {
                     _ => self.year(),
                 };
                 self.v_image.ck.pending |= PENDING_SYS;
-            } else {
-                self.host.world.mark_taint_because(Taint::Hard, "a read of the clock in \\everyjob that is not expl3's");
-            }
+            } else { self.host.world.mark_taint_because(Taint::Hard, "a read of the clock in \\everyjob that is not expl3's"); }
             return;
         }
         let seed = self.v_image.ck.seed_state;
@@ -1150,44 +1024,29 @@ impl Tex {
                 self.v_image.ck.seed_value = if v == 0 { 1 } else { v };
                 self.v_image.ck.seed_state = 2;
                 self.v_image.ck.pending |= PENDING_SEED;
-            } else {
-                self.host.world.mark_taint_because(Taint::Hard, "pgfmath's seed file read the clock in an unknown way");
-            }
+            } else { self.host.world.mark_taint_because(Taint::Hard, "pgfmath's seed file read the clock in an unknown way"); }
             return;
         }
-        if m == INT_BASE + TIME_CODE {
-            self.host.world.mark_taint_because(Taint::Hard, "\\time was read");
-        } else {
-            self.v_image.ck.date_read = true;
-        }
+        if m == INT_BASE + TIME_CODE { self.host.world.mark_taint_because(Taint::Hard, "\\time was read"); } else { self.v_image.ck.date_read = true; }
     }
 
     /// `\pdfcreationdate`: expl3's last step, or a hard taint.
     pub fn checkpoint_creationdate_read(&mut self) {
-        if !self.host.world.recording {
-            return;
-        }
+        if !self.host.world.recording { return; }
         if self.v_image.ck.sys_state == 5 && self.v_image.ck.pending & PENDING_SYS == 0 && !self.checkpoint_tracing() && self.checkpoint_in_everyjob() {
             self.v_image.ck.pending |= PENDING_SYS;
-        } else {
-            self.host.world.mark_taint_because(Taint::Hard, "\\pdfcreationdate was read");
-        }
+        } else { self.host.world.mark_taint_because(Taint::Hard, "\\pdfcreationdate was read"); }
     }
 
     /// An assignment to the integer parameter or other location `p`, from the two places that can assign `\time` and the like.
     #[inline(always)]
     pub fn checkpoint_date_assigned(&mut self, p: i32) {
-        if p >= INT_BASE + TIME_CODE && p <= INT_BASE + YEAR_CODE {
-            self.v_image.ck.date_assigned |= 1 << (p - (INT_BASE + TIME_CODE));
-        }
+        if p >= INT_BASE + TIME_CODE && p <= INT_BASE + YEAR_CODE { self.v_image.ck.date_assigned |= 1 << (p - (INT_BASE + TIME_CODE)); }
     }
 
     /// `show_eqtb` is about to write the value of the location `n` in the log, which is a read, of the clock if it comes from there: `\\tracingassigns`, `\\tracingrestores`.
     pub fn checkpoint_shown(&mut self, n: i32) {
-        if !self.host.world.recording {
-            return;
-        }
-        if n >= INT_BASE + TIME_CODE && n <= INT_BASE + YEAR_CODE {
+        if !self.host.world.recording { return; } if n >= INT_BASE + TIME_CODE && n <= INT_BASE + YEAR_CODE {
             self.checkpoint_date_read(n);
         } else if (n < GLUE_BASE || n > EQTB_SIZE) && self.eq_type(n) & CK_ARMED != 0 && n != self.v_image.ck.document_cs && n != self.v_image.ck.ignore_cs {
             self.host.world.mark_taint_because(Taint::Hard, "a value made from the clock was shown in the log");
@@ -1202,27 +1061,18 @@ impl Tex {
     /// `\\advance`, `\\multiply` or `\\divide` of the location `p`: what it leaves in `\\day` comes from what the clock put there, with no read that `scan_something_internal` sees.
     #[inline(always)]
     pub fn checkpoint_date_changed(&mut self, p: i32) {
-        if p >= INT_BASE + TIME_CODE && p <= INT_BASE + YEAR_CODE {
-            self.checkpoint_date_assigned(p);
-            self.checkpoint_date_read(p);
-        }
+        if p >= INT_BASE + TIME_CODE && p <= INT_BASE + YEAR_CODE { self.checkpoint_date_assigned(p); self.checkpoint_date_read(p); }
     }
 
     /// The tokens of a macro with no parameters, `(start, end)` in `toks`: `None` for anything else.
     fn checkpoint_macro_body(&self, cs: i32) -> Option<(i32, i32)> {
         let t = self.eq_type(cs) & !crate::native::ARMED_BITS;
-        if t < CALL || t >= END_TEMPLATE {
-            return None;
-        }
+        if t < CALL || t >= END_TEMPLATE { return None; }
         let p = self.equiv(cs);
-        if self.toks[p + 1] != END_MATCH_TOKEN {
-            return None;
-        }
+        if self.toks[p + 1] != END_MATCH_TOKEN { return None; }
         let start = p + 2;
         let mut e = start;
-        while self.toks[e] != 0 {
-            e += 1;
-        }
+        while self.toks[e] != 0 { e += 1; }
         Some((start, e))
     }
 
@@ -1235,36 +1085,20 @@ impl Tex {
     /// or redefined `\document`, which arms it again.
     #[cold]
     pub fn checkpoint_after_prefixed(&mut self) {
-        if self.v_image.ck.pending & PENDING_NATIVE != 0 {
-            self.native_after_prefixed();
-        }
-        if !self.host.world.recording {
-            self.v_image.ck.pending &= PENDING_NATIVE;
-            return;
-        }
+        if self.v_image.ck.pending & PENDING_NATIVE != 0 { self.native_after_prefixed(); }
+        if !self.host.world.recording { self.v_image.ck.pending &= PENDING_NATIVE; return; }
         let pending = self.v_image.ck.pending;
         if pending & PENDING_DOCUMENT != 0 {
             self.v_image.ck.pending &= !PENDING_DOCUMENT;
             let d = self.v_image.ck.document_cs;
             let t = self.eq_type(d);
-            if t >= CALL && t < END_TEMPLATE {
-                self.checkpoint_arm_cs(d);
-            }
-        }
-        if pending & PENDING_SYS != 0 {
+            if t >= CALL && t < END_TEMPLATE { self.checkpoint_arm_cs(d); } } if pending & PENDING_SYS != 0 {
             let k = self.v_image.ck.sys_state;
             let cs = self.v_image.ck.sys_cs[k];
             let made = if k < 5 {
                 matches!(self.eq_type(cs), CHAR_GIVEN | MATH_GIVEN) && self.equiv(cs) == self.v_image.ck.sys_value
-            } else {
-                let (s, n) = self.pdfship_start_time_str();
-                self.checkpoint_body_is(cs, &s[..n])
-            };
-            if made {
-                self.checkpoint_arm_cs(cs);
-                self.v_image.ck.sys_state = k + 1;
-                self.v_image.ck.pending &= !PENDING_SYS;
-            }
+            } else { let (s, n) = self.pdfship_start_time_str(); self.checkpoint_body_is(cs, &s[..n]) };
+            if made { self.checkpoint_arm_cs(cs); self.v_image.ck.sys_state = k + 1; self.v_image.ck.pending &= !PENDING_SYS; }
         }
         if pending & PENDING_SEED != 0 {
             if let Some(cs) = self.checkpoint_find_cs(SEED_NAME) {
@@ -1284,10 +1118,7 @@ impl Tex {
     #[cold]
     #[inline(never)]
     pub fn checkpoint_trap(&mut self) {
-        if self.cur_cmd >= crate::native::CD_ARMED {
-            self.native_trap();
-            return;
-        }
+        if self.cur_cmd >= crate::native::CD_ARMED { self.native_trap(); return; }
         self.cur_cmd -= CK_ARMED;
         let cs = self.cur_cs;
         if !self.host.world.recording {
@@ -1295,21 +1126,14 @@ impl Tex {
             self.set_eq_type(cs, self.cur_cmd);
             return;
         }
-        if cs == self.v_image.ck.ignore_cs {
-            self.pages_ignorespaces_fetched();
-            return;
-        }
-        if cs == self.v_image.ck.document_cs {
+        if cs == self.v_image.ck.ignore_cs { self.pages_ignorespaces_fetched(); return; } if cs == self.v_image.ck.document_cs {
             if self.v_image.ck.at_big_switch
                 && self.expand_depth_count == 0
                 && self.scanner_status == NORMAL
                 && self.cur_cmd >= CALL
                 && self.cur_cmd < END_TEMPLATE
             {
-                if !self.checkpoint_late_trigger() {
-                    self.checkpoint_take();
-                }
-            } else {
+                if !self.checkpoint_late_trigger() { self.checkpoint_take(); } } else {
                 // Perhaps it is being redefined, which would drop the trap.
                 self.v_image.ck.pending |= PENDING_DOCUMENT;
             }
@@ -1321,25 +1145,16 @@ impl Tex {
             DEFINING => !self.v_image.ck.edef,
             _ => false,
         };
-        if mention {
-            return;
-        }
-        self.set_eq_type(cs, self.cur_cmd);
-        let date = (2..5).any(|k| self.v_image.ck.sys_cs[k] == cs);
-        if date {
+        if mention { return; } self.set_eq_type(cs, self.cur_cmd); let date = (2..5).any(|k| self.v_image.ck.sys_cs[k] == cs); if date {
             self.v_image.ck.date_read = true;
-        } else {
-            self.host.world.mark_taint_because(Taint::Hard, "a value made from the clock was read in the preamble");
-        }
+        } else { self.host.world.mark_taint_because(Taint::Hard, "a value made from the clock was read in the preamble"); }
     }
 
     /// `\\document` is about to run.  The moment moves on to where it reads the `.aux` file, if the format has a macro `\\@input`: true if it has moved.
     fn checkpoint_late_trigger(&mut self) -> bool {
         let late = self.v_image.ck.late_cs;
         self.v_image.ck.late_cs = 0;
-        if late == 0 || self.eq_type(late) < CALL || self.eq_type(late) >= END_TEMPLATE {
-            return false;
-        }
+        if late == 0 || self.eq_type(late) < CALL || self.eq_type(late) >= END_TEMPLATE { return false; }
         self.checkpoint_disarm_cs(self.v_image.ck.document_cs);
         self.v_image.ck.document_cs = late;
         self.checkpoint_arm_cs(late);
@@ -1361,20 +1176,12 @@ impl Tex {
     /// Whatever this says the run gives the same bytes: a checkpoint is a question of when.
     fn checkpoint_worth_writing(&mut self, key: &Key) -> bool {
         let policy = checkpoint_policy();
-        if policy == Policy::Always {
-            return true;
-        }
-        if policy == Policy::Auto && self.checkpoint_bytes_read() >= FIRST_SIGHT_BYTES {
-            return true;
-        }
+        if policy == Policy::Always { return true; }
+        if policy == Policy::Auto && self.checkpoint_bytes_read() >= FIRST_SIGHT_BYTES { return true; }
         let mut v = Vec::with_capacity(1 << 12);
-        for o in &self.host.world.log {
-            o.identity(&mut v);
-        }
+        for o in &self.host.world.log { o.identity(&mut v); }
         let identity = xxh64(&v, key.hash) | 1;
-        if key.seen()[0] == identity {
-            return true;
-        }
+        if key.seen()[0] == identity { return true; }
         key.set_seen(0, identity);
         false
     }
@@ -1382,24 +1189,12 @@ impl Tex {
     /// Why this moment cannot be a checkpoint, if so.
     fn checkpoint_refusal(&mut self) -> Option<String> {
         // What a diagram would check first is kept in the image, if tikz-cd is here, so that a restored run does not do it again.
-        if self.v_image.cd.tikzcd_cs != 0 && self.v_image.cd.guards == 0 {
-            self.native_guards_build();
-        }
-        if self.host.world.taint == Taint::Hard {
-            return Some(self.host.world.taint_reason.to_string());
-        }
-        if self.v_image.cd.active {
-            return Some("in the middle of a native diagram".to_string());
-        }
-        if self.history > WARNING_ISSUED {
-            return Some("an error was reported".to_string());
-        }
-        if !self.log_opened {
-            return Some("the log is not open yet".to_string());
-        }
-        if self.help_ptr != 0 || self.interrupt != 0 {
-            return Some("in the middle of an error".to_string());
-        }
+        if self.v_image.cd.tikzcd_cs != 0 && self.v_image.cd.guards == 0 { self.native_guards_build(); }
+        if self.host.world.taint == Taint::Hard { return Some(self.host.world.taint_reason.to_string()); }
+        if self.v_image.cd.active { return Some("in the middle of a native diagram".to_string()); }
+        if self.history > WARNING_ISSUED { return Some("an error was reported".to_string()); }
+        if !self.log_opened { return Some("the log is not open yet".to_string()); }
+        if self.help_ptr != 0 || self.interrupt != 0 { return Some("in the middle of an error".to_string()); }
         // A page and all it brings: the fonts' and images' state on the way out, the job id, half a DVI buffer.  A PDF file with
         // only its header and `\\immediate` objects is fine, and so are forms shipped by `\\immediate\\pdfxform`, as pgf's fadings are:
         // §792 has set up what a page record's restore sets up again, and the job id, made from the clock, is read by nothing
@@ -1407,13 +1202,8 @@ impl Tex {
         if self.total_pages != 0 || (self.init_pdf_output && (self.pdf_output() <= 0 || self.pdf_resname_prefix != 0 || self.pdf_unique_resname() > 0)) {
             return Some("something was shipped out".to_string());
         }
-        if let Some(why) = self.synctex_refusal() {
-            return Some(why.to_string());
-        }
-        if let Some(why) = self.checkpoint_clock_refusal() {
-            return Some(why.to_string());
-        }
-        for (k, s) in self.host.files.iter().enumerate() {
+        if let Some(why) = self.synctex_refusal() { return Some(why.to_string()); }
+        if let Some(why) = self.checkpoint_clock_refusal() { return Some(why.to_string()); } for (k, s) in self.host.files.iter().enumerate() {
             let k = k as i32;
             let fine = match s {
                 Slot::Closed => true,
@@ -1423,9 +1213,7 @@ impl Tex {
                 Slot::Out(o) => (k == LOG_FILE || ((WRITE_FILE_BASE..INPUT_FILE_BASE).contains(&k) && o.total < OUT_BUF as u64)) && o.journal.is_some() && !o.is_pipe(),
                 Slot::Pdf(_) => k == PDF_FILE && !self.pdfout_in_stream(),
             };
-            if !fine {
-                return Some(format!("file slot {} is open", k));
-            }
+            if !fine { return Some(format!("file slot {} is open", k)); }
         }
         let (a, b) = (self.v_image.ck.log_date_start as usize, self.v_image.ck.log_date_end as usize);
         if let Slot::Out(o) = &self.host.files[LOG_FILE as usize] {
@@ -1443,18 +1231,12 @@ impl Tex {
     /// What keeps a restored run from setting the clock right, if anything does: this moment and a page record have it in common.
     fn checkpoint_clock_refusal(&self) -> Option<&'static str> {
         let state = self.v_image.ck.sys_state;
-        if (1..SYS_DONE).contains(&state) || self.v_image.ck.pending & PENDING_SYS != 0 {
-            return Some("expl3's clock constants are not as expected");
-        }
-        if (1..SEED_DONE).contains(&self.v_image.ck.seed_state) {
-            return Some("pgfmath's seed is not as expected");
-        }
+        if (1..SYS_DONE).contains(&state) || self.v_image.ck.pending & PENDING_SYS != 0 { return Some("expl3's clock constants are not as expected"); }
+        if (1..SEED_DONE).contains(&self.v_image.ck.seed_state) { return Some("pgfmath's seed is not as expected"); }
         // An assignment that left the value as the clock gave it: nothing says which it is on a later day.
         let values = [(self.time(), self.sys_time), (self.day(), self.sys_day), (self.month(), self.sys_month), (self.year(), self.sys_year)];
         for (k, (v, s)) in values.iter().enumerate() {
-            if self.v_image.ck.date_assigned & (1 << k) != 0 && v == s {
-                return Some("a date parameter was assigned its own value");
-            }
+            if self.v_image.ck.date_assigned & (1 << k) != 0 && v == s { return Some("a date parameter was assigned its own value"); }
         }
         // Assigned in a group that is still open: its old value waits on the save stack, and the end of the group would bring back the clock of that run.
         if self.v_image.ck.date_assigned != 0 {
@@ -1468,18 +1250,12 @@ impl Tex {
     }
 
     /// True while the run may yet take a preamble checkpoint, as against one going on from a restore.
-    pub(crate) fn checkpoint_preamble_awaited(&self) -> bool {
-        self.host.checkpoint.key.is_some()
-    }
-
+    pub(crate) fn checkpoint_preamble_awaited(&self) -> bool { self.host.checkpoint.key.is_some() }
     /// The moment: `\document` was fetched by `main_control`, and `macro_call` comes next.  The cold path copies the image and goes on.
     fn checkpoint_take(&mut self) {
         let _p = crate::prof_scope!("checkpoint");
         self.checkpoint_disarm_all();
-        if let Some(why) = self.checkpoint_refusal() {
-            self.checkpoint_abandon(&why);
-            return;
-        }
+        if let Some(why) = self.checkpoint_refusal() { self.checkpoint_abandon(&why); return; }
         let Some(key) = self.host.checkpoint.key.take() else { return };
         // The open files: only what has been read of them counts, whole lines.
         let mut inputs = Vec::new();
@@ -1489,10 +1265,7 @@ impl Tex {
                 if let Some(Observation::Read { hash, prefix, .. }) = self.host.world.log.get_mut(idx) {
                     *hash = xxh64(&f.data[..f.pos], 0);
                     *prefix = Some(f.pos as u64);
-                } else {
-                    self.checkpoint_abandon("an open file is not in the log");
-                    return;
-                }
+                } else { self.checkpoint_abandon("an open file is not in the log"); return; }
                 inputs.push((k as i32, f.path.clone(), f.pos as u64));
             }
         }
@@ -1532,15 +1305,28 @@ impl Tex {
         let mut paths: Vec<(i32, Vec<u8>)> = Vec::new();
         for o in &self.host.world.log {
             if let Observation::Lookup { format, .. } = o {
-                if !paths.iter().any(|p| p.0 == *format) {
-                    paths.push((*format, rstex_kpse::format_path(*format).unwrap_or_default()));
-                }
+                if !paths.iter().any(|p| p.0 == *format) { paths.push((*format, rstex_kpse::format_path(*format).unwrap_or_default())); }
             }
         }
         let databases = rstex_kpse::with_global(|k| k.database_files()).into_iter().map(|p| {
             let s = platform::file_stat(&p);
             (p, s)
         });
+        // Record searched disk directories across formats seen in `Observation::Lookup` for fast validation.
+        let mut raw_dirs: Vec<Vec<u8>> = Vec::new();
+        for &(f, _) in &paths { for d in rstex_kpse::disk_dirs(f) { if !raw_dirs.contains(&d) { raw_dirs.push(d); } } }
+        let dirs = if raw_dirs.len() <= MAX_DIRS {
+            let now_ns = rstex_kpse::now_ns();
+            let mut list = Vec::with_capacity(raw_dirs.len());
+            for path in raw_dirs {
+                let stamp = rstex_kpse::file_stamp(&path);
+                let changed = stamp[2].max(stamp[3]);
+                let settled = stamp[0] == 0 || changed + rstex_kpse::listed_racy_ns(changed) < now_ns;
+                let dir_list = if settled { None } else { dir_listing(&path) };
+                list.push(DirCheck { path, stamp, settled, list: dir_list });
+            }
+            Some(list)
+        } else { None };
         let (synctex, synctex_root) = self.synctex_for_checkpoint();
         self.pages_preamble_written(&key);
         let meta = Meta {
@@ -1548,6 +1334,7 @@ impl Tex {
             log: core::mem::take(&mut self.host.world.log),
             paths,
             databases: databases.collect(),
+            dirs,
             date_key: if self.v_image.ck.date_read { self.sys_year * 10000 + self.sys_month * 100 + self.sys_day } else { 0 },
             inputs,
             closed: core::mem::take(&mut self.host.world.closed_outputs),
@@ -1567,10 +1354,7 @@ impl Tex {
         let mut at = 0;
         {
             let dst = image.as_mut_slice();
-            for &(a, n) in &sections {
-                dst[at..at + n].copy_from_slice(image_bytes(self, a, n));
-                at += n;
-            }
+            for &(a, n) in &sections { dst[at..at + n].copy_from_slice(image_bytes(self, a, n)); at += n; }
         }
         let job = WriteJob { dir: key.dir, path: key.path, meta, image, sections, bound: CACHE_BOUND };
         self.host.checkpoint.worker = std::thread::Builder::new().stack_size(1 << 18).spawn(move || job.run()).ok();
@@ -1588,24 +1372,33 @@ impl Tex {
             self.checkpoint_say("none");
             return Restored::Cold;
         };
-        let Some((meta_len, image_len, meta_hash, image_hash)) = checkpoint_read_header(&mut f) else {
+        let Ok(md) = f.metadata() else {
+            self.checkpoint_say("a damaged header");
+            return Restored::Cold;
+        };
+        if md.is_dir() { self.checkpoint_say("a damaged header"); return Restored::Cold; }
+        let file_len = md.len();
+        let file_mtime = md.modified().ok();
+        let Some((meta_len, image_len, meta_hash, image_hash)) = checkpoint_read_header(&mut f, file_len) else {
             self.checkpoint_say("a damaged header");
             return Restored::Cold;
         };
         let mut raw = vec![0u8; meta_len];
-        if f.read_exact(&mut raw).is_err() || xxh64(&raw, 0) != meta_hash {
-            self.checkpoint_say("a damaged meta part");
-            return Restored::Cold;
+        if f.read_exact(&mut raw).is_err() || xxh64(&raw, 0) != meta_hash { self.checkpoint_say("a damaged meta part"); return Restored::Cold; }
+        // Check `config` before decoding the rest of `Meta` (`log`/`spans`/open files).
+        {
+            let mut r = In { b: &raw, p: 0 };
+            match r.bytes() {
+                Some(cfg) if cfg != key.config.as_slice() => { self.checkpoint_say("another configuration"); return Restored::Cold; }
+                None => { self.checkpoint_say("a meta part that does not decode"); return Restored::Cold; }
+                Some(_) => {}
+            }
         }
         let Some(meta) = Meta::decode(&raw) else {
             self.checkpoint_say("a meta part that does not decode");
             return Restored::Cold;
         };
         drop(raw);
-        if meta.config != key.config {
-            self.checkpoint_say("another configuration");
-            return Restored::Cold;
-        }
         crate::prof_phase!("checkpoint header");
         let mut open_data = Vec::new();
         if let Err(why) = self.checkpoint_validate(&meta, now, &mut open_data) {
@@ -1617,19 +1410,22 @@ impl Tex {
         // A chain of page records hangs from this file and no other with these contents.
         let tag = xxh64(&image_hash.to_le_bytes(), meta_hash);
         let found = self.pages_look(key, &meta, tag, &open_data);
-        if matches!(found, pages::Found::Cold) {
-            return Restored::ColdAfterLookups;
-        }
+        if matches!(found, pages::Found::Cold) { return Restored::ColdAfterLookups; }
         // The image: past here a failure needs a new one.  Its sum looks at every byte, which is most of what a restore costs, and at every page, mapped or not.  So it is done until it
         // has passed once, for this file as a stat sees it, and the seal says so: the file cannot change without its stat changing, as for what `checkpoint_read_holds` trusts of a tree.
         let image_at = (HEADER_LEN + meta_len) as u64;
-        let seal = seal_of(&platform::file_stat(&key.path), image_hash);
+        let file_stat = if platform::STAT_SEES_CONTENT { platform::file_stat(&key.path) } else { None };
+        let seal = seal_of(&file_stat, image_hash);
         let sealed = platform::STAT_SEES_CONTENT && key.seen()[1] == seal;
+        let map_toks = matches!(found, pages::Found::Records(_)) && sealed;
         let ck = if self.host.checkpoint.page.active { f.try_clone().ok() } else { None };
-        if !FmtIn::new(f).is_some_and(|f| self.checkpoint_read_image(&f, &meta, image_at, image_len, image_hash, !sealed)) {
+        let fmt_in = FmtIn::with_size(f, file_len);
+        if !self.checkpoint_read_image(&fmt_in, &meta, image_at, image_len, image_hash, !sealed, map_toks) {
             self.checkpoint_say("a damaged image");
             return Restored::ColdImageDirty;
         }
+        self.eq_flags_invalidate();
+        drop(fmt_in);
         crate::prof_phase!("checkpoint image read");
         let spans = Self::pages_spans(&meta, image_at);
         if platform::env_var(b"RSTEX_NO_CLOSURE_FILE").is_none() {
@@ -1637,10 +1433,7 @@ impl Tex {
         }
         match found {
             pages::Found::Records(c) => {
-                if !self.pages_overlay(&c) {
-                    self.pages_damaged(key);
-                    return Restored::ColdImageDirty;
-                }
+                if !self.pages_overlay(&c) { self.pages_damaged(key); return Restored::ColdImageDirty; }
                 crate::prof_phase!("pages image read");
                 if !self.pages_restore_host(key, tag, meta, now, c, ck, spans) {
                     self.pages_damaged(key);
@@ -1672,25 +1465,19 @@ impl Tex {
         self.checkpoint_refresh_clock(now);
         let _ = rstex_kpse::take_recorded();
         let _ = rstex_kpse::take_warnings();
-        if (checkpoint_touch(&key.path) || !sealed) && platform::STAT_SEES_CONTENT {
-            let stat = platform::file_stat(&key.path);
-            if stat.as_ref().is_some_and(|s| s.change + RACY_NS < rstex_kpse::now_ns() as i64) {
-                key.set_seen(1, seal_of(&stat, image_hash));
-            }
+        let touched = checkpoint_touch(&key.path, file_mtime);
+        if (touched || !sealed) && platform::STAT_SEES_CONTENT {
+            let stat = if touched { platform::file_stat(&key.path) } else { file_stat };
+            if stat.as_ref().is_some_and(|s| s.change + RACY_NS < rstex_kpse::now_ns() as i64) { key.set_seen(1, seal_of(&stat, image_hash)); }
         }
         crate::prof_phase!("checkpoint restored");
-        if !sealed {
-            self.checkpoint_say("the image has passed its sum");
-        }
+        if !sealed { self.checkpoint_say("the image has passed its sum"); }
         self.checkpoint_say("restored");
         Restored::Yes
     }
 
     /// True if this run came from a checkpoint and a file can be kept beside it.
-    pub(crate) fn checkpoint_has_closure_file(&self) -> bool {
-        self.host.checkpoint.closure_home.is_some()
-    }
-
+    pub(crate) fn checkpoint_has_closure_file(&self) -> bool { self.host.checkpoint.closure_home.is_some() }
     fn closure_path(home: &ClosureHome) -> Vec<u8> {
         let mut p = home.path.clone();
         p.truncate(p.len() - 3);
@@ -1706,9 +1493,7 @@ impl Tex {
         let n = raw.len().checked_sub(16)?;
         let (body, end) = raw.split_at(n);
         let word = |b: &[u8]| b.try_into().ok().map(u64::from_le_bytes);
-        if word(&end[..8])? != home.tag || word(&end[8..])? != xxh64(body, home.tag) {
-            return None;
-        }
+        if word(&end[..8])? != home.tag || word(&end[8..])? != xxh64(body, home.tag) { return None; }
         raw.truncate(n);
         Some(raw)
     }
@@ -1725,30 +1510,23 @@ impl Tex {
             f.write_all(&home.tag.to_le_bytes())?;
             f.write_all(&xxh64(body, home.tag).to_le_bytes())
         };
-        if !(write().is_ok() && platform::publish(&tmp, &path).is_ok()) {
-            let _ = std::fs::remove_file(platform::path_from_bytes(&tmp));
-        }
+        if !(write().is_ok() && platform::publish(&tmp, &path).is_ok()) { let _ = std::fs::remove_file(platform::path_from_bytes(&tmp)); }
     }
 
     /// The image of the checkpoint this run came from, if the file is still that one.
     pub(crate) fn checkpoint_closure_image(&self) -> Option<CheckpointImage> {
         let home = self.host.checkpoint.closure_home.as_ref()?;
         let mut f = rstex_kpse::open_private(&platform::path_from_bytes(&home.path))?;
-        let (meta_len, image_len, meta_hash, image_hash) = checkpoint_read_header(&mut f)?;
-        if xxh64(&image_hash.to_le_bytes(), meta_hash) != home.tag {
-            return None;
-        }
+        let len = f.metadata().ok()?.len();
+        let (meta_len, image_len, meta_hash, image_hash) = checkpoint_read_header(&mut f, len)?;
+        if xxh64(&image_hash.to_le_bytes(), meta_hash) != home.tag { return None; }
         let view = platform::FileView::new(&f, HEADER_LEN + meta_len + image_len as usize)?;
         Some(CheckpointImage { view, spans: home.spans.clone() })
     }
 
     /// The end of the body: what this run found goes beside its checkpoint.
     pub(crate) fn checkpoint_closure_at_end(&mut self) {
-        if self.host.checkpoint.closure_home.is_none() {
-            return;
-        }
-        let (from_file, looked) = self.native_closure_counts();
-        if from_file > 0 || looked > 0 {
+        if self.host.checkpoint.closure_home.is_none() { return; } let (from_file, looked) = self.native_closure_counts(); if from_file > 0 || looked > 0 {
             let m = format!("closure: {from_file} bodies from the file, {looked} looked at");
             self.checkpoint_say(&m);
         }
@@ -1763,25 +1541,47 @@ impl Tex {
         }
         if meta.date_key != 0 {
             let (_, d, m, y) = now;
-            if y * 10000 + m * 100 + d != meta.date_key {
-                return Err("the preamble read the date, and it is another day".to_string());
+            if y * 10000 + m * 100 + d != meta.date_key { return Err("the preamble read the date, and it is another day".to_string()); }
+        }
+        for (f, p) in &meta.paths { if rstex_kpse::format_path(*f).unwrap_or_default() != *p { return Err(format!("the search path of format {}", f)); } }
+        let cur_dbs = rstex_kpse::with_global(|k| k.database_files());
+        if cur_dbs.len() != meta.databases.len() || cur_dbs.iter().zip(&meta.databases).any(|(a, (b, _))| a != b) {
+            return Err("the list of databases changed".to_string());
+        }
+        for (p, s) in &meta.databases { if told_stat(p) != *s { return Err(format!("the database {}", String::from_utf8_lossy(p))); } }
+        // Validate the searched disk directories once; if all hold, simple lookups whose answer came from a validated disk dir or database tree (or was `None`) need not call `kpse::find_file`.
+        let mut dirs_hold = meta.dirs.is_some();
+        let mut validated_dirs: std::collections::HashSet<&[u8]> = std::collections::HashSet::new();
+        if let Some(dirs) = &meta.dirs {
+            for d in dirs {
+                let holds = (d.settled && rstex_kpse::file_stamp(&d.path) == d.stamp)
+                    || d.list.is_some_and(|h| dir_listing(&d.path) == Some(h));
+                if !holds { dirs_hold = false; break; }
+                validated_dirs.insert(dir_norm(&d.path));
             }
         }
-        for (f, p) in &meta.paths {
-            if rstex_kpse::format_path(*f).unwrap_or_default() != *p {
-                return Err(format!("the search path of format {}", f));
+        // Pre-scan which files will be verified as existing on disk by `Observation::Read` (excluding `own` files written during the preamble), and basenames created by the preamble.
+        let mut read_existing: std::collections::HashSet<&[u8]> = std::collections::HashSet::new();
+        let mut written_names: Vec<&[u8]> = Vec::new();
+        if dirs_hold {
+            let mut pre_own: std::collections::HashSet<&[u8]> = std::collections::HashSet::new();
+            for o in &meta.log {
+                match o {
+                    Observation::Output { path } => { pre_own.insert(path_norm(path)); }
+                    Observation::Read { path, stat: Some(_), .. } => { if !pre_own.contains(path_norm(path)) { read_existing.insert(path.as_slice()); } }
+                    _ => {}
+                }
+            }
+            for (p, _) in &meta.closed { written_names.push(base_name(p)); }
+            for (_, p, _, _) in &meta.outputs { written_names.push(base_name(p)); }
+            for p in [meta.pdf.as_ref().map(|x| &x.0[..]), meta.recorder.as_ref().map(|x| &x.0[..]), meta.synctex.as_ref().map(|x| &x.0[..])].into_iter().flatten() {
+                written_names.push(base_name(p));
             }
         }
-        for (p, s) in &meta.databases {
-            if told_stat(p) != *s {
-                return Err(format!("the database {}", String::from_utf8_lossy(p)));
-            }
-        }
+        let written_matches = |name: &[u8]| written_names.iter().any(|w| w.len() >= name.len() && w[..name.len()].eq_ignore_ascii_case(name));
         // Each `Output` of the log has its entry in `closed`, in order, and a read of that file later on is answered by those bytes.
         let mut own: Vec<(&[u8], &[u8])> = Vec::new();
-        fn own_bytes<'a>(own: &[(&[u8], &'a [u8])], path: &[u8]) -> Option<&'a [u8]> {
-            own.iter().rev().find(|e| e.0 == path_norm(path)).map(|e| e.1)
-        }
+        fn own_bytes<'a>(own: &[(&[u8], &'a [u8])], path: &[u8]) -> Option<&'a [u8]> { own.iter().rev().find(|e| e.0 == path_norm(path)).map(|e| e.1) }
         let mut closed = meta.closed.iter();
         let mut kept: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
         // A validation asks what the world is like now, and writes nothing: its lookups look at each directory of a tree on the disk once.
@@ -1790,6 +1590,7 @@ impl Tex {
         let mut asked: std::collections::HashMap<(&[u8], i32, bool), Option<Vec<u8>>> = std::collections::HashMap::new();
         let recorder = self.host.world.recorder_enabled;
         let mut read: std::collections::HashSet<(&[u8], u64, Option<u64>)> = std::collections::HashSet::new();
+        let mut skipped_fontmap = false;
         for o in &meta.log {
             match o {
                 Observation::Output { path } => match closed.next() {
@@ -1797,16 +1598,30 @@ impl Tex {
                     _ => return Err("the log and the files it wrote do not agree".to_string()),
                 },
                 Observation::Lookup { name, format, must_exist, found } => {
+                    if dirs_hold && name_goes_by_listing(name) && !written_matches(name) {
+                        let skip = match found {
+                            None => false,
+                            Some(p) => {
+                                let in_validated = validated_dirs.contains(parent_dir(p))
+                                    || (platform::is_absolute(p) && rstex_kpse::with_global(|k| k.in_database_tree(p)));
+                                in_validated && (read_existing.contains(p.as_slice()) || told_stat(p).is_some_and(|s| s.regular))
+                            }
+                        };
+                        if skip {
+                            if matches!(
+                                *format,
+                                rstex_kpse::KPSE_TFM_FORMAT
+                                    | rstex_kpse::KPSE_GF_FORMAT
+                                    | rstex_kpse::KPSE_PK_FORMAT
+                                    | rstex_kpse::KPSE_OFM_FORMAT
+                            ) { skipped_fontmap = true; }
+                            continue;
+                        }
+                    }
                     let now = asked.entry((&name[..], *format, *must_exist)).or_insert_with(|| told_find(name, *format, *must_exist, recorder));
-                    if *now != *found {
-                        return Err(format!("lookup of {}", String::from_utf8_lossy(name)));
-                    }
-                }
-                Observation::Env { name, value, cnf } => {
+                    if *now != *found { return Err(format!("lookup of {}", String::from_utf8_lossy(name))); } } Observation::Env { name, value, cnf } => {
                     let now = if *cnf { rstex_kpse::var_value(name) } else { platform::env_var(name) };
-                    if now != *value {
-                        return Err(format!("the variable {}", String::from_utf8_lossy(name)));
-                    }
+                    if now != *value { return Err(format!("the variable {}", String::from_utf8_lossy(name))); }
                 }
                 Observation::Stat { path, stat, size_only } => {
                     let now = told_stat(path);
@@ -1816,9 +1631,7 @@ impl Tex {
                         _ if *size_only => now.as_ref().map(|s| s.size) == stat.as_ref().map(|s| s.size),
                         _ => now == *stat,
                     };
-                    if !same {
-                        return Err(format!("stat of {}", String::from_utf8_lossy(path)));
-                    }
+                    if !same { return Err(format!("stat of {}", String::from_utf8_lossy(path))); }
                 }
                 Observation::Read { path, stat, hash, prefix, kind } => {
                     // The run itself will have written it by then, and what it writes is in the checkpoint: those are the bytes a restored run has, so they have to be what this one read.  Something
@@ -1833,10 +1646,7 @@ impl Tex {
                         }
                         continue;
                     }
-                    if !read.insert((&path[..], *hash, *prefix)) {
-                        continue;
-                    }
-                    if !checkpoint_read_holds(path, stat, *hash, *prefix, *kind, &mut kept) {
+                    if !read.insert((&path[..], *hash, *prefix)) { continue; } if !checkpoint_read_holds(path, stat, *hash, *prefix, *kind, &mut kept) {
                         return Err(format!("read of {}", String::from_utf8_lossy(path)));
                     }
                 }
@@ -1855,38 +1665,53 @@ impl Tex {
             };
             open_data.push((*slot, data));
         }
+        if skipped_fontmap { rstex_kpse::with_global(|k| k.ensure_fontmap_silent()); }
         Ok(())
     }
 
     /// The spans, straight into the image, as a format's sections go: read, or mapped where a format's would be.  So what is mapped here is the part of a section that a run
     /// seldom writes, a page it does write gets copied then, and a restore starts from a new reservation, so nothing of this lands on another mapping.  The sum, if `sum`,
     /// looks at every byte, read or mapped: the mapped pages are the file's, which the kernel has at hand.
-    fn checkpoint_read_image(&mut self, f: &FmtIn, meta: &Meta, start: u64, image_len: u64, image_hash: u64, sum: bool) -> bool {
+    fn checkpoint_read_image(&mut self, f: &FmtIn, meta: &Meta, start: u64, image_len: u64, image_hash: u64, sum: bool, map_toks: bool) -> bool {
         let limit = core::mem::offset_of!(Tex, host) as u64;
         // Also map `hash_tab` on checkpoint restore: most control sequences are created in the preamble, so the body writes to few of its pages.
-        // Found once: asked of each of some 130 spans, a walk of all the sections and their names was 1.3% of a run of hello from its last page record.
+        // On page-record restores with `!sum`, also map large `toks` spans (> 2 MiB) so untouched preamble macros are never read or faulted.
+        let mut toks_range = (0u64, 0u64);
         let mapped: Vec<(u64, u64)> = POD_SECTIONS
             .iter()
-            .filter(|s| crate::image::fmt_mapped(s.name) || s.name == "hash_tab")
-            .map(|s| (s.offset as u64, (s.offset + s.cap * s.elem_size) as u64))
+            .filter_map(|s| {
+                let r = (s.offset as u64, (s.offset + s.cap * s.elem_size) as u64);
+                if s.name == "toks" { toks_range = r; }
+                if crate::image::fmt_mapped(s.name) || s.name == "hash_tab" { Some(r) } else { None }
+            })
             .collect();
         let mapped_at = |a: u64| mapped.iter().any(|&(lo, hi)| lo <= a && a < hi);
         let mut h = 0;
         let mut at = start;
-        for &(a, b) in &meta.spans {
-            if a > b || b > limit {
-                return false;
+        let mut run = crate::image::SectionRun::new();
+        let flush_run = |tex: &mut Tex, run: &mut crate::image::SectionRun, h: &mut u64| -> bool {
+            if run.n == 0 { return true; } let (parts, rn) = (run.parts, run.n); if tex.image_load_run(f, run).is_none() { return false; } if sum {
+                for &(pa, pn) in &parts[..rn] { *h = image_sum(image_bytes(tex, pa, pn), *h); }
             }
+            true
+        };
+        for &(a, b) in &meta.spans {
+            if a > b || b > limit { return false; }
             let n = (b - a) as usize;
             at += crate::image::image_padding(at, a as usize, n);
-            if self.image_load_bytes(f, mapped_at(a), a as usize, n, at).is_none() {
-                return false;
-            }
-            if sum {
-                h = image_sum(image_bytes(self, a as usize, n), h);
+            let is_mapped = mapped_at(a) || (map_toks && n > (2 << 20) && toks_range.0 <= a && a < toks_range.1);
+            if n == 0 {
+                if !flush_run(self, &mut run, &mut h) { return false; }
+                if sum { h = image_sum(&[], h); } } else if !is_mapped && n < crate::image::FMT_ALIGN_MIN {
+                if !run.add(at, a as usize, n) {
+                    if !flush_run(self, &mut run, &mut h) { return false; } let added = run.add(at, a as usize, n); debug_assert!(added); } } else {
+                if !flush_run(self, &mut run, &mut h) { return false; }
+                if self.image_load_bytes(f, is_mapped, a as usize, n, at).is_none() { return false; }
+                if sum { h = image_sum(image_bytes(self, a as usize, n), h); }
             }
             at += n as u64;
         }
+        if !flush_run(self, &mut run, &mut h) { return false; }
         at - start == image_len && (!sum || h == image_hash)
     }
 
@@ -1897,25 +1722,13 @@ impl Tex {
         self.host.world.keep_all = rejoin;
         if self.v_image.cd.tikzcd_cs != 0 || rejoin {
             let others = meta.outputs.iter().filter(|o| o.0 != LOG_FILE || rejoin).map(|o| &o.1[..]);
-            for path in meta.closed.iter().map(|c| &c.0[..]).chain(others) {
-                self.host.world.keep_output(path);
-            }
-            if let (true, Some(pdf)) = (rejoin, &meta.pdf) {
-                self.host.world.keep_output(&pdf.0);
-            }
-        }
-        if self.host.world.pass.is_some() {
+            for path in meta.closed.iter().map(|c| &c.0[..]).chain(others) { self.host.world.keep_output(path); }
+            if let (true, Some(pdf)) = (rejoin, &meta.pdf) { self.host.world.keep_output(&pdf.0); } } if self.host.world.pass.is_some() {
             self.pass_journal_named();
             let others = meta.outputs.iter().filter(|o| o.0 != LOG_FILE).map(|o| &o.1[..]);
-            for path in meta.closed.iter().map(|c| &c.0[..]).chain(others) {
-                self.host.world.pass_keep(path);
-            }
+            for path in meta.closed.iter().map(|c| &c.0[..]).chain(others) { self.host.world.pass_keep(path); }
         }
-        for (path, bytes) in &meta.closed {
-            if std::fs::write(platform::path_from_bytes(path), bytes).is_err() {
-                return false;
-            }
-        }
+        for (path, bytes) in &meta.closed { if std::fs::write(platform::path_from_bytes(path), bytes).is_err() { return false; } }
         for ((slot, path, pos), (_, data)) in meta.inputs.into_iter().zip(open_data) {
             self.host.files[slot as usize] = Slot::In(InFile { path, data, pos: pos as usize, more: None });
         }
@@ -1924,9 +1737,7 @@ impl Tex {
         for (slot, path, mut bytes, waiting) in meta.outputs {
             let mut waiting = waiting as usize;
             if slot == LOG_FILE {
-                if start > end || end > bytes.len() {
-                    return false;
-                }
+                if start > end || end > bytes.len() { return false; }
                 // §562 Print the banner line, including the date and time, of this run.
                 let today = [&bytes[..start], &log_date(d, m, y, t), &bytes[end..]].concat();
                 waiting = log_waiting(bytes.len(), waiting, today.len());
@@ -1936,21 +1747,14 @@ impl Tex {
             let Some(o) = OutFile::restored(&path, &bytes, waiting) else { return false };
             self.host.files[slot as usize] = Slot::Out(o);
         }
-        if let Some((name, bytes)) = meta.recorder {
-            if !self.host.world.recorder_restore(name, &bytes) {
-                return false;
-            }
-        }
+        if let Some((name, bytes)) = meta.recorder { if !self.host.world.recorder_restore(name, &bytes) { return false; } }
         if let Some((path, bytes)) = meta.pdf {
-            self.host.hv.outcache.capture(&path);
-            if !self.host.world.pdf_made(&path) {
-                return false;
-            }
+            let pass = self.host.world.pass.is_some();
+            self.host.hv.outcache.capture(&path, pass, pass);
+            if !self.host.world.pdf_made(&path) { return false; }
             self.host.files[PDF_FILE as usize] = Slot::Pdf(PdfOut::reopen(&path, &bytes));
         }
-        if !self.synctex_restore(meta.synctex, meta.synctex_root, &[], 0) {
-            return false;
-        }
+        if !self.synctex_restore(meta.synctex, meta.synctex_root, &[], 0) { return false; }
         self.host.full_name_of_file = meta.full_name_of_file;
         // What `search_string` keeps of the strings of a run: a process that comes here has made none yet, and this says that it does not rest on that.
         self.host.hv.strings = Default::default();
@@ -1961,9 +1765,7 @@ impl Tex {
                 let m = self.make_cstring(s);
                 self.flush_string();
                 m
-            } else {
-                Vec::new()
-            };
+            } else { Vec::new() };
             self.kpse_init_prog(b"PDFTEX", self.fixed_pk_resolution, &mode, b"");
             self.kpse_set_program_enabled(rstex_kpse::KPSE_PK_FORMAT, true, crate::pdfship::KPSE_SRC_COMPILE);
         }
@@ -1984,25 +1786,14 @@ impl Tex {
         self.sys_month = month;
         self.sys_year = year;
         // A parameter the preamble assigned keeps its value.
-        if ck.date_assigned & 1 == 0 {
-            self.set_time(time);
-        }
-        if ck.date_assigned & 2 == 0 {
-            self.set_day(day);
-        }
-        if ck.date_assigned & 4 == 0 {
-            self.set_month(month);
-        }
-        if ck.date_assigned & 8 == 0 {
-            self.set_year(year);
-        }
+        if ck.date_assigned & 1 == 0 { self.set_time(time); }
+        if ck.date_assigned & 2 == 0 { self.set_day(day); }
+        if ck.date_assigned & 4 == 0 { self.set_month(month); }
+        if ck.date_assigned & 8 == 0 { self.set_year(year); }
         self.seconds_and_micros();
         self.init_start_time();
         self.v_pdfship.start_time_len = 0;
-        if !ck.seed_pinned {
-            self.random_seed = (self.microseconds * 1000) + (self.epochseconds % 1000000);
-            self.init_randoms(self.random_seed);
-        }
+        if !ck.seed_pinned { self.random_seed = (self.microseconds * 1000) + (self.epochseconds % 1000000); self.init_randoms(self.random_seed); }
         // expl3's constants, made in \everyjob.
         if ck.sys_state == SYS_DONE {
             let values = [time % 60, time / 60, day, month, year];
@@ -2010,9 +1801,7 @@ impl Tex {
                 let cs = ck.sys_cs[k as i32];
                 // Fetched and assigned something else since, then no one reads them as a constant.
                 let t = self.eq_type(cs) & !crate::native::ARMED_BITS;
-                if t == CHAR_GIVEN || t == MATH_GIVEN {
-                    self.set_equiv(cs, values[k]);
-                }
+                if t == CHAR_GIVEN || t == MATH_GIVEN { self.set_equiv(cs, values[k]); }
             }
             let (s, n) = self.pdfship_start_time_str();
             self.checkpoint_patch_macro(ck.sys_cs[5], &s[..n]);
@@ -2029,15 +1818,11 @@ impl Tex {
     fn checkpoint_patch_macro(&mut self, cs: i32, text: &[u8]) {
         let Some((a, b)) = self.checkpoint_macro_body(cs) else { return };
         if (b - a) as usize == text.len() {
-            for (k, &c) in text.iter().enumerate() {
-                self.toks[a + k as i32] = ck_token(c);
-            }
+            for (k, &c) in text.iter().enumerate() { self.toks[a + k as i32] = ck_token(c); }
         } else {
             let m = self.tb_mark();
             self.tb_push(END_MATCH_TOKEN);
-            for &c in text {
-                self.tb_push(ck_token(c));
-            }
+            for &c in text { self.tb_push(ck_token(c)); }
             self.web_head();
             let q = self.tb_commit_ref(m);
             let old = self.equiv(cs);
@@ -2055,13 +1840,9 @@ impl Tex {
         // At a record the big switch is next, or what follows it for one at the end of `\\document`.  At the preamble it is `\\document`, which `get_x_token` was about to expand.
         if !self.host.checkpoint.page.resumed {
             self.macro_call();
-        } else if self.pages_long_way_to_go() {
-            self.image_collapse_hot();
-        }
+        } else if self.pages_long_way_to_go() { self.image_collapse_hot(); }
         // A record taken where `main_control` ended has nothing left for it.
-        if !self.host.checkpoint.page.at_end {
-            self.main_control();
-        }
+        if !self.host.checkpoint.page.at_end { self.main_control(); }
         crate::prof_phase!("main_control left");
         self.final_cleanup();
         self.close_files_and_terminate();
@@ -2077,23 +1858,15 @@ impl Tex {
 }
 
 /// A character as `str_toks` makes it: a space is a space, and everything else other.
-fn ck_token(c: u8) -> i32 {
-    if c == b' ' { SPACE_TOKEN } else { OTHER_TOKEN + c as i32 }
-}
-
+fn ck_token(c: u8) -> i32 { if c == b' ' { SPACE_TOKEN } else { OTHER_TOKEN + c as i32 } }
 /// `(meta length, image length, meta hash, image hash)`, if the header is whole and fits the file's length.
-fn checkpoint_read_header(f: &mut std::fs::File) -> Option<(usize, u64, u64, u64)> {
+fn checkpoint_read_header(f: &mut std::fs::File, total: u64) -> Option<(usize, u64, u64, u64)> {
     let mut h = [0u8; HEADER_LEN];
     f.read_exact(&mut h).ok()?;
     let mut r = In { b: &h, p: 0 };
     let (magic, meta_len, image_len, meta_hash, image_hash, size, own) = (r.u64()?, r.u64()?, r.u64()?, r.u64()?, r.u64()?, r.u64()?, r.u64()?);
-    if magic != FILE_MAGIC || own != xxh64(&h[..HEADER_LEN - 8], 0) || size != core::mem::size_of::<Tex>() as u64 {
-        return None;
-    }
-    let total = f.metadata().ok()?.len();
-    if total != (HEADER_LEN as u64).checked_add(meta_len)?.checked_add(image_len)? {
-        return None;
-    }
+    if magic != FILE_MAGIC || own != xxh64(&h[..HEADER_LEN - 8], 0) || size != core::mem::size_of::<Tex>() as u64 { return None; }
+    if total != (HEADER_LEN as u64).checked_add(meta_len)?.checked_add(image_len)? { return None; }
     Some((meta_len as usize, image_len, meta_hash, image_hash))
 }
 
@@ -2119,10 +1892,7 @@ fn told<R>(f: impl FnOnce(&mut Told) -> R) -> R {
 }
 
 /// The run that follows is of the same job.
-pub(crate) fn told_again() {
-    told(|t| t.again = true);
-}
-
+pub(crate) fn told_again() { told(|t| t.again = true); }
 /// The job writes this file.
 pub(crate) fn told_own(path: &[u8]) {
     told(|t| {
@@ -2133,11 +1903,7 @@ pub(crate) fn told_own(path: &[u8]) {
 /// `platform::file_stat`, for a question a checkpoint or a chain asks.
 pub(crate) fn told_stat(path: &[u8]) -> Option<FileStat> {
     told(|t| {
-        if t.again && !t.own.contains(path_norm(path)) {
-            if let Some(s) = t.stats.get(path) {
-                return s.clone();
-            }
-        }
+        if t.again && !t.own.contains(path_norm(path)) { if let Some(s) = t.stats.get(path) { return s.clone(); } }
         let s = platform::file_stat(path);
         t.stats.insert(path.to_vec(), s.clone());
         s
@@ -2147,11 +1913,7 @@ pub(crate) fn told_stat(path: &[u8]) -> Option<FileStat> {
 /// `rstex_kpse::find_file`, for such a question.  Not from here under `-recorder`: a lookup may make kpathsea read a file of its own, which the `.fls` names where that happens.
 pub(crate) fn told_find(name: &[u8], format: i32, must_exist: bool, recorder: bool) -> Option<Vec<u8>> {
     let key = (name.to_vec(), format, must_exist);
-    if !recorder {
-        if let Some(found) = told(|t| if t.again { t.found.get(&key).cloned() } else { None }) {
-            return found;
-        }
-    }
+    if !recorder { if let Some(found) = told(|t| if t.again { t.found.get(&key).cloned() } else { None }) { return found; } }
     let found = rstex_kpse::find_file(name, format, must_exist);
     told(|t| t.found.insert(key, found.clone()));
     found
@@ -2187,25 +1949,14 @@ fn checkpoint_read_holds(path: &[u8], stat: &Option<FileStat>, hash: u64, prefix
             ReadKind::Tds if platform::STAT_SEES_CONTENT && now == *stat => return true,
             _ => {}
         }
-        if let Some(sum) = told_whole(path) {
-            return sum == hash;
-        }
-    }
-    let Ok(data) = std::fs::read(&p) else { return false };
-    match prefix {
+        if let Some(sum) = told_whole(path) { return sum == hash; } } let Ok(data) = std::fs::read(&p) else { return false }; match prefix {
         Some(n) => {
             // It is about to be the open file, and these are the bytes that were hashed.
             let holds = data.len() as u64 >= n && xxh64(&data[..n as usize], 0) == hash && prefix_ends_a_line(&data, n as usize);
-            if holds {
-                kept.push((path.to_vec(), data));
-            }
+            if holds { kept.push((path.to_vec(), data)); }
             holds
         }
-        None => {
-            let sum = xxh64(&data, 0);
-            tell_whole(path, sum);
-            sum == hash
-        }
+        None => { let sum = xxh64(&data, 0); tell_whole(path, sum); sum == hash }
     }
 }
 
@@ -2220,14 +1971,11 @@ fn prefix_ends_a_line(data: &[u8], n: usize) -> bool {
 }
 
 /// A used checkpoint is the newest, for the eviction.  Once a day at most, since it is one more system call, and it undoes the seal.  True if it did.
-fn checkpoint_touch(path: &[u8]) -> bool {
-    let p = platform::path_from_bytes(path);
-    let Ok(m) = std::fs::metadata(&p) else { return false };
+fn checkpoint_touch(path: &[u8], modified: Option<std::time::SystemTime>) -> bool {
     let now = std::time::SystemTime::now();
-    if m.modified().ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|d| d.as_secs() > 86400) {
-        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&p) {
-            return f.set_modified(now).is_ok();
-        }
+    if modified.and_then(|t| now.duration_since(t).ok()).is_some_and(|d| d.as_secs() > 86400) {
+        let p = platform::path_from_bytes(path);
+        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&p) { return f.set_modified(now).is_ok(); }
     }
     false
 }
@@ -2272,9 +2020,7 @@ mod tests {
         assert_ne!(sum, image_sum(&good, 8));
         // What the cache group of run_snapshot.py does to a file: the same mask at every page.
         let mut x = good.clone();
-        for k in (0..x.len()).step_by(4096) {
-            x[k] ^= 0x55;
-        }
+        for k in (0..x.len()).step_by(4096) { x[k] ^= 0x55; }
         assert_ne!(sum, image_sum(&x, 7));
         let mut x = good.clone();
         x[12345] ^= 1;
@@ -2297,18 +2043,11 @@ mod tests {
             let mut b = [0u64; 4];
             let mut stripes = data.chunks_exact(32);
             for s in &mut stripes {
-                for k in 0..4 {
-                    a[k] = a[k].wrapping_add(u64::from_le_bytes(s[8 * k..8 * k + 8].try_into().unwrap()));
-                }
-                for k in 0..4 {
-                    b[k] = b[k].wrapping_add(a[k]);
-                }
+                for k in 0..4 { a[k] = a[k].wrapping_add(u64::from_le_bytes(s[8 * k..8 * k + 8].try_into().unwrap())); }
+                for k in 0..4 { b[k] = b[k].wrapping_add(a[k]); }
             }
             let mut out = [0u8; 72];
-            for k in 0..4 {
-                out[8 * k..8 * k + 8].copy_from_slice(&a[k].to_le_bytes());
-                out[32 + 8 * k..40 + 8 * k].copy_from_slice(&b[k].to_le_bytes());
-            }
+            for k in 0..4 { out[8 * k..8 * k + 8].copy_from_slice(&a[k].to_le_bytes()); out[32 + 8 * k..40 + 8 * k].copy_from_slice(&b[k].to_le_bytes()); }
             out[64..72].copy_from_slice(&xxh64(stripes.remainder(), data.len() as u64).to_le_bytes());
             xxh64(&out, seed)
         }
@@ -2317,9 +2056,7 @@ mod tests {
         for len in lens {
             for start in [0, 1, 7] {
                 let d = &data[start..start + len];
-                for seed in [0, 7, u64::MAX] {
-                    assert_eq!(image_sum(d, seed), reference(d, seed), "len {len} start {start} seed {seed}");
-                }
+                for seed in [0, 7, u64::MAX] { assert_eq!(image_sum(d, seed), reference(d, seed), "len {len} start {start} seed {seed}"); }
             }
         }
         // And what it was in numbers, so that the two cannot change together.
@@ -2369,13 +2106,9 @@ mod tests {
         let p = std::env::temp_dir().join(format!("rstex-ck-log-{}-{}", std::process::id(), rest));
         let mut o = OutFile::create(p.to_str().unwrap().as_bytes(), false).unwrap();
         o.bytes(b"This is pdfTeX, Version 3.141592653-2.6-1.40.29 (preloaded format=pdflatex)  ");
-        for &b in date {
-            o.byte(b);
-        }
+        for &b in date { o.byte(b); }
         for k in 0..rest {
-            if Some(k) == string_at {
-                o.bytes(&[b's'; 40]);
-            }
+            if Some(k) == string_at { o.bytes(&[b's'; 40]); }
             o.byte(b'a');
         }
         let r = (o.total as usize, o.waiting());
@@ -2434,6 +2167,7 @@ mod tests {
             log: log.clone(),
             paths: vec![(26, b".:/x".to_vec())],
             databases: vec![(b"/x/ls-R".to_vec(), None)],
+            dirs: Some(vec![DirCheck { path: b".".to_vec(), stamp: [1, 2, 3, 4, 5], settled: true, list: None }]),
             date_key: 20261103,
             inputs: vec![(65, b"main.tex".to_vec(), 40)],
             closed: vec![(b"note".to_vec(), b"text".to_vec())],
@@ -2478,9 +2212,7 @@ mod tests {
     fn eviction_keeps_the_newest_under_the_bound() {
         let d = std::env::temp_dir().join(format!("rstex-ck-evict-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        for (k, name) in ["old.ck", "mid.ck", "new.ck"].iter().enumerate() {
-            cache_file(&d, name, 1000, 3000 - k as u64 * 1000);
-        }
+        for (k, name) in ["old.ck", "mid.ck", "new.ck"].iter().enumerate() { cache_file(&d, name, 1000, 3000 - k as u64 * 1000); }
         cache_prune(&platform::path_to_bytes(&d), 2000);
         assert!(!d.join("old.ck").exists());
         assert!(d.join("mid.ck").exists() && d.join("new.ck").exists());
@@ -2547,9 +2279,7 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    fn test_key(d: &std::path::Path, hash: u64) -> Key {
-        Key { config: Vec::new(), hash, dir: platform::path_to_bytes(d), path: Vec::new() }
-    }
+    fn test_key(d: &std::path::Path, hash: u64) -> Key { Key { config: Vec::new(), hash, dir: platform::path_to_bytes(d), path: Vec::new() } }
 
     #[test]
     fn the_table_of_what_was_seen() {

@@ -67,7 +67,7 @@ impl Tex {
     /// What real PGF is about to draw a diagram for, and which macro it was, if it was one of the table's.
     pub(crate) fn native_decline_text(&self, reason: &str) -> String {
         let hv = &self.host.hv.native;
-        let name = hv.detail.map(|k| self.nt().guard[k].0).or(hv.detail_any.map(|k| self.nt().guard_any[k]));
+        let name = hv.detail.map(|k| self.nt().guard.get(k).0).or(hv.detail_any.map(|k| self.nt().guard_any[k]));
         match name {
             Some(n) => format!("{reason}: {}", String::from_utf8_lossy(n)),
             None => reason.to_string(),
@@ -104,7 +104,7 @@ impl Tex {
             let p = self.nt();
             o += &format!("profile\t{}\t{}\t{}\n", p.id, p.pgf, p.latex);
             let mut differ = Vec::new();
-            for &(name, h) in p.guard.iter() {
+            for (name, h) in p.guard.iter() {
                 let cs = self.find_cs(name);
                 if cs == UNDEFINED_CONTROL_SEQUENCE || self.native_meaning_hash(cs) != Some(h) {
                     differ.push(String::from_utf8_lossy(name).into_owned());
@@ -128,7 +128,7 @@ impl Tex {
 
 #[cfg(test)]
 mod tests {
-    use super::native_table::{PICK, PROFILES};
+    use super::native_table::{PICK, PROFILES, is_known, is_safe, is_stock_key};
 
     /// A profile that nothing tells from another could never be taken.
     #[test]
@@ -138,10 +138,25 @@ mod tests {
                 assert!(PICK.iter().any(|(_, h)| h[a] != h[b]), "{} and {}", PROFILES[a].id, PROFILES[b].id);
             }
         }
-        for p in PROFILES.iter() {
+        for (idx, p) in PROFILES.iter().enumerate() {
             assert!(p.guard.iter().any(|e| e.0 == b"pgfversion"), "{}", p.id);
             assert_eq!(p.latex_id.len(), 2, "{}", p.id);
-            assert!(p.guard.windows(2).all(|w| w[0].0 < w[1].0), "{}: the generator keeps a list sorted, and a name once", p.id);
+            assert!((1..p.guard.len()).all(|k| p.guard.get(k - 1).0 < p.guard.get(k).0), "{}: the generator keeps a list sorted, and a name once", p.id);
+            for (k, (name, h)) in p.guard.iter().enumerate() {
+                assert_eq!(p.guard.get(k), (name, h));
+                assert_eq!(p.guard.find(name), Some(h));
+            }
+            assert_eq!(p.guard.find(b"__nonexistent_macro__"), None);
+            assert!(!is_known(idx as i32, 0));
+            assert!(!is_safe(idx as i32, 0));
+            assert!(!is_stock_key(idx as i32, 0));
         }
+        // Spot-check known entries from native_table.bin across both profiles.
+        assert_eq!(PROFILES[0].guard.len(), 1971);
+        assert_eq!(PROFILES[1].guard.len(), 1978);
+        assert_eq!(PROFILES[0].guard.find(b"pgfversion"), Some(0x1878158717ea78a3));
+        assert_eq!(PROFILES[1].guard.find(b"pgfversion"), Some(0xef482f004f80df49));
+        assert!(is_stock_key(0, 0x002fda95b18ba640));
+        assert!(is_stock_key(1, 0x002fda95b18ba640));
     }
 }

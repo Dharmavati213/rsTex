@@ -7,7 +7,7 @@
 //! Not here: file variables (Host), `help_line` (Host), `mem_bot`..`mem_max` (consts), and
 //! `pdf_buf` (a pointer in WEB; `pdf_buf_is_os` selects pdf_os_buf or pdf_op_buf).
 #![forbid(unsafe_code)]
-#![allow(non_snake_case, dead_code)]
+#![allow(non_snake_case)]
 
 use crate::consts::*;
 use crate::host::Host;
@@ -15,58 +15,34 @@ use crate::raw::*;
 
 // Capacities.  Virtual only: the mapping commits lazily.  The web2c size variables
 // (pool_size, stack_size, ...) remain fields, default to these, and may be set lower.
-/// mem words, 256 MiB; lo below MEM_SPLIT, hi above
-pub const MEM_CAP: usize = 33554432;
-/// toks cells: the heap, 256 MiB, above the 64 MiB below NULL_LIST, which are never touched
-pub const TOKS_CAP: usize = (1 << 26) + (1 << 24);
-/// builder stack cells, 64 MiB
-pub const TB_CAP: usize = 1 << 24;
-/// transient token stack cells, 64 MiB
-pub const TX_CAP: usize = 1 << 24;
-/// eqtb and text entries; run-time control sequences live above EQTB_SIZE
-pub const EQTB_CAP: usize = 1 << 21;
-/// open-addressing hash slots, a power of two
-pub const HASH_TAB_CAP: usize = 1 << 22;
-/// str_pool bytes
-pub const POOL_CAP: usize = 1 << 26;
-/// str_start entries; ssup_max_strings+2
-pub const STR_CAP: usize = 2097152 + 2;
-/// buffer bytes
-pub const BUF_CAP: usize = 1 << 24;
-/// sup_nest_size+1
-pub const NEST_CAP: usize = 4001;
-/// save_stack words
-pub const SAVE_CAP: usize = 1 << 21;
-/// sup_stack_size+1
-pub const STACK_CAP: usize = 30001;
-/// sup_max_in_open+1
-pub const MAX_IN_OPEN_CAP: usize = 128;
-/// sup_param_size+1
-pub const PARAM_CAP: usize = 32768;
-/// max_font_max+1
-pub const FONT_CAP: usize = 9001;
-/// font_info words
-pub const FONT_MEM_CAP: usize = 1 << 24;
-/// ssup_trie_size+1
-pub const TRIE_CAP: usize = 0x400000;
-/// ssup_hyph_size+1
-pub const HYPH_CAP: usize = 65536;
-/// sup_dvi_buf_size+1
-pub const DVI_BUF_CAP: usize = 65537;
-/// sup_pdf_mem_size+1
-pub const PDF_MEM_CAP: usize = 10000001;
-/// sup_pdf_os_buf_size+1
-pub const PDF_OS_BUF_CAP: usize = 5000001;
-/// sup_obj_tab_size+1
-pub const OBJ_TAB_CAP: usize = 8388608;
-/// sup_dest_names_size+1
-pub const DEST_NAMES_CAP: usize = 500001;
-/// name_of_file bytes
-pub const FILE_NAME_CAP: usize = 65536;
-/// general POD arena words (u64), 512 MiB; see arena_vec
-pub const ARENA_CAP: usize = 1 << 26;
-/// The cells and the bytes that `case_memo.rs`'s entries may take.
-pub const CM_ARENA_CAP: usize = 1 << 17;
+pub const MEM_CAP: usize = 33554432; // mem words, 256 MiB; lo below MEM_SPLIT, hi above
+pub const TOKS_CAP: usize = (1 << 26) + (1 << 24); // toks cells: the heap, 256 MiB, above the 64 MiB below NULL_LIST, which are never touched
+pub const TB_CAP: usize = 1 << 24; // builder stack cells, 64 MiB
+pub const TX_CAP: usize = 1 << 24; // transient token stack cells, 64 MiB
+pub const EQTB_CAP: usize = 1 << 21; // eqtb and text entries; run-time control sequences live above EQTB_SIZE
+/// Number of 64-bit words in each L1-resident CS flag bitset (`EQTB_CAP / 64`).
+pub const EQTB_BITSET_WORDS: usize = EQTB_CAP.div_ceil(64);
+pub const HASH_TAB_CAP: usize = 1 << 22; // open-addressing hash slots, a power of two
+pub const POOL_CAP: usize = 1 << 26; // str_pool bytes
+pub const STR_CAP: usize = 2097152 + 2; // str_start entries; ssup_max_strings+2
+pub const BUF_CAP: usize = 1 << 24; // buffer bytes
+pub const NEST_CAP: usize = 4001; // sup_nest_size+1
+pub const SAVE_CAP: usize = 1 << 21; // save_stack words
+pub const STACK_CAP: usize = 30001; // sup_stack_size+1
+pub const MAX_IN_OPEN_CAP: usize = 128; // sup_max_in_open+1
+pub const PARAM_CAP: usize = 32768; // sup_param_size+1
+pub const FONT_CAP: usize = 9001; // max_font_max+1
+pub const FONT_MEM_CAP: usize = 1 << 24; // font_info words
+pub const TRIE_CAP: usize = 0x400000; // ssup_trie_size+1
+pub const HYPH_CAP: usize = 65536; // ssup_hyph_size+1
+pub const DVI_BUF_CAP: usize = 65537; // sup_dvi_buf_size+1
+pub const PDF_MEM_CAP: usize = 10000001; // sup_pdf_mem_size+1
+pub const PDF_OS_BUF_CAP: usize = 5000001; // sup_pdf_os_buf_size+1
+pub const OBJ_TAB_CAP: usize = 8388608; // sup_obj_tab_size+1
+pub const DEST_NAMES_CAP: usize = 500001; // sup_dest_names_size+1
+pub const FILE_NAME_CAP: usize = 65536; // name_of_file bytes
+pub const ARENA_CAP: usize = 1 << 26; // general POD arena words (u64), 512 MiB; see arena_vec
+pub const CM_ARENA_CAP: usize = 1 << 17; // The cells and the bytes that `case_memo.rs`'s entries may take.
 pub const CM_OPS_CAP: usize = 1 << 17;
 
 crate::pod_struct! {
@@ -141,1204 +117,549 @@ crate::pod_struct! {
 #[repr(C)]
 pub struct Tex {
     // ---- hot scalars ----
-    /// eight_bits §319
-    pub cur_cmd: i32,
-    /// halfword §319
-    pub cur_chr: i32,
-    /// pointer §319
-    pub cur_cs: i32,
-    /// halfword §319
-    pub cur_tok: i32,
-    /// in_state_record §323
-    pub cur_input: InStateRecord,
-    /// integer §331
-    pub align_state: i32,
-    /// 0..param_size §330
-    pub param_ptr: i32,
-    /// top of the builder stack tb
-    pub tb_ptr: i32,
-    /// 0..stack_size §323
-    pub input_ptr: i32,
-    /// normal..absorbing §327
-    pub scanner_status: i32,
-    /// where the builder asks `webmem.rs` for room: at most the capacity of tb
-    pub tb_limit: i32,
-    /// the same for the transient stack tx
-    pub tx_limit: i32,
-    /// call..long_outer_call §413
-    pub long_state: i32,
-    /// pointer §327
-    pub warning_index: i32,
-    /// pointer §327
-    pub def_ref: i32,
-    /// integer §436
-    pub cur_val: i32,
-    /// int_val..tok_val §436
-    pub cur_val_level: i32,
-    /// 0..max_selector §54
-    pub selector: i32,
-    /// list_state_record §231
-    pub cur_list: ListStateRecord,
-    /// first never-used cell of toks
-    pub toks_top: i32,
-    /// pointer §136
-    pub avail: i32,
-    /// integer §135
-    pub dyn_used: i32,
-    /// integer §135
-    pub var_used: i32,
-    /// quarterword §293
-    pub cur_level: i32,
-    /// 0..save_size §293
-    pub save_ptr: i32,
-    /// pool_pointer §39
-    pub pool_ptr: i32,
-    /// str_number §39
-    pub str_ptr: i32,
-    /// pointer §274
-    pub hash_used: i32,
-    /// integer §274
-    pub cs_count: i32,
-    /// pointer §515
-    pub cond_ptr: i32,
-    /// normal..or_code §515
-    pub if_limit: i32,
-    /// small_number §515
-    pub cur_if: i32,
-    /// 0..max_in_open §326
-    pub in_open: i32,
-    /// 0..buf_size §30
-    pub first: i32,
-    /// 0..buf_size §30
-    pub last: i32,
-    /// integer §326
-    pub line: i32,
-    /// 0..buf_size §30
-    pub max_buf_stack: i32,
-    /// 0..stack_size §323
-    pub max_in_stack: i32,
-    /// integer §330
-    pub max_param_stack: i32,
-    /// integer §54
-    pub tally: i32,
-    /// 0..max_print_line §54
-    pub term_offset: i32,
-    /// 0..max_print_line §54
-    pub file_offset: i32,
-    /// boolean §389
-    pub csname_depth: i32,
-    /// pointer §134
-    pub hi_mem_min: i32,
-    /// pointer §134
-    pub lo_mem_max: i32,
-    /// pointer §142
-    pub rover: i32,
+    pub cur_cmd: i32, // eight_bits §319
+    pub cur_chr: i32, // halfword §319
+    pub cur_cs: i32, // pointer §319
+    pub cur_tok: i32, // halfword §319
+    pub cur_input: InStateRecord, // in_state_record §323
+    pub align_state: i32, // integer §331
+    pub param_ptr: i32, // 0..param_size §330
+    pub tb_ptr: i32, // top of the builder stack tb
+    pub input_ptr: i32, // 0..stack_size §323
+    pub scanner_status: i32, // normal..absorbing §327
+    pub tb_limit: i32, // where the builder asks `webmem.rs` for room: at most the capacity of tb
+    pub tx_limit: i32, // the same for the transient stack tx
+    pub long_state: i32, // call..long_outer_call §413
+    pub warning_index: i32, // pointer §327
+    pub def_ref: i32, // pointer §327
+    pub cur_val: i32, // integer §436
+    pub cur_val_level: i32, // int_val..tok_val §436
+    pub selector: i32, // 0..max_selector §54
+    pub cur_list: ListStateRecord, // list_state_record §231
+    pub toks_top: i32, // first never-used cell of toks
+    pub avail: i32, // pointer §136
+    pub dyn_used: i32, // integer §135
+    pub var_used: i32, // integer §135
+    pub cur_level: i32, // quarterword §293
+    pub save_ptr: i32, // 0..save_size §293
+    pub pool_ptr: i32, // pool_pointer §39
+    pub str_ptr: i32, // str_number §39
+    pub hash_used: i32, // pointer §274
+    pub cs_count: i32, // integer §274
+    pub cond_ptr: i32, // pointer §515
+    pub if_limit: i32, // normal..or_code §515
+    pub cur_if: i32, // small_number §515
+    pub in_open: i32, // 0..max_in_open §326
+    pub first: i32, // 0..buf_size §30
+    pub last: i32, // 0..buf_size §30
+    pub line: i32, // integer §326
+    pub max_buf_stack: i32, // 0..buf_size §30
+    pub max_in_stack: i32, // 0..stack_size §323
+    pub max_param_stack: i32, // integer §330
+    pub tally: i32, // integer §54
+    pub term_offset: i32, // 0..max_print_line §54
+    pub file_offset: i32, // 0..max_print_line §54
+    pub csname_depth: i32, // boolean §389
+    pub hi_mem_min: i32, // pointer §134
+    pub lo_mem_max: i32, // pointer §134
+    pub rover: i32, // pointer §142
     // ---- other scalars, in WEB order ----
-    /// integer §13
-    pub bad: i32,
-    /// boolean §20
-    pub message_printing: bool,
-    /// 0..file_name_size §26
-    pub name_length: i32,
-    /// boolean §32
-    pub ini_version: bool,
-    /// boolean §32
-    pub dump_option: bool,
-    /// boolean §32
-    pub dump_line: bool,
-    /// integer §32
-    pub main_memory: i32,
-    /// integer §32
-    pub extra_mem_bot: i32,
-    /// integer §32
-    pub extra_mem_top: i32,
-    /// integer §32
-    pub error_line: i32,
-    /// integer §32
-    pub half_error_line: i32,
-    /// integer §32
-    pub max_print_line: i32,
-    /// integer §32
-    pub max_strings: i32,
-    /// integer §32
-    pub strings_free: i32,
-    /// integer §32
-    pub string_vacancies: i32,
-    /// integer §32
-    pub pool_size: i32,
-    /// integer §32
-    pub pool_free: i32,
-    /// integer §32
-    pub font_mem_size: i32,
-    /// integer §32
-    pub font_max: i32,
-    /// integer §32
-    pub font_k: i32,
-    /// integer §32
-    pub hyph_size: i32,
-    /// integer §32
-    pub trie_size: i32,
-    /// integer §32
-    pub buf_size: i32,
-    /// integer §32
-    pub stack_size: i32,
-    /// integer §32
-    pub max_in_open: i32,
-    /// integer §32
-    pub param_size: i32,
-    /// integer §32
-    pub nest_size: i32,
-    /// integer §32
-    pub save_size: i32,
-    /// integer §32
-    pub dvi_buf_size: i32,
-    /// integer §32
-    pub expand_depth: i32,
-    /// cinttype §32
-    pub parse_first_line_p: i32,
-    /// cinttype §32
-    pub file_line_error_style_p: i32,
-    /// cinttype §32
-    pub eight_bit_p: i32,
-    /// cinttype §32
-    pub halt_on_error_p: i32,
-    /// boolean §32
-    pub halting_on_error_p: bool,
-    /// boolean §32
-    pub quoted_filename: bool,
-    /// boolean §32
-    pub src_specials_p: bool,
-    /// boolean §32
-    pub insert_src_special_auto: bool,
-    /// boolean §32
-    pub insert_src_special_every_par: bool,
-    /// boolean §32
-    pub insert_src_special_every_parend: bool,
-    /// boolean §32
-    pub insert_src_special_every_cr: bool,
-    /// boolean §32
-    pub insert_src_special_every_math: bool,
-    /// boolean §32
-    pub insert_src_special_every_hbox: bool,
-    /// boolean §32
-    pub insert_src_special_every_vbox: bool,
-    /// boolean §32
-    pub insert_src_special_every_display: bool,
-    /// pool_pointer §39
-    pub init_pool_ptr: i32,
-    /// str_number §39
-    pub init_str_ptr: i32,
-    /// integer §54
-    pub trick_count: i32,
-    /// integer §54
-    pub first_count: i32,
-    /// batch_mode..error_stop_mode §73
-    pub interaction: i32,
-    /// batch_mode..unspecified_mode §73
-    pub interaction_option: i32,
-    /// boolean §76
-    pub deletions_allowed: bool,
-    /// boolean §76
-    pub set_box_allowed: bool,
-    /// spotless..fatal_error_stop §76
-    pub history: i32,
-    /// -1..100 §76
-    pub error_count: i32,
-    /// 0..6 §79
-    pub help_ptr: i32,
-    /// boolean §79
-    pub use_err_help: bool,
-    /// integer §96
-    pub interrupt: i32,
-    /// boolean §96
-    pub OK_to_interrupt: bool,
-    /// boolean §104
-    pub save_arith_error: bool,
-    /// boolean §104
-    pub arith_error: bool,
-    /// scaled §104
-    pub remainder: i32,
-    /// 0..54 §110
-    pub j_random: i32,
-    /// scaled §110
-    pub random_seed: i32,
-    /// pointer §133
-    pub temp_ptr: i32,
-    /// pointer §136
-    pub mem_end: i32,
-    /// pointer §183
-    pub was_mem_end: i32,
-    /// pointer §183
-    pub was_lo_max: i32,
-    /// pointer §183
-    pub was_hi_min: i32,
-    /// boolean §183
-    pub panicking: bool,
-    /// integer §191
-    pub font_in_short_display: i32,
-    /// integer §199
-    pub depth_threshold: i32,
-    /// integer §199
-    pub breadth_max: i32,
-    /// 0..nest_size §231
-    pub nest_ptr: i32,
-    /// 0..nest_size §231
-    pub max_nest_stack: i32,
-    /// -mmode..mmode §231
-    pub shown_mode: i32,
-    /// pointer §231
-    pub save_tail: i32,
-    /// pointer §231
-    pub prev_tail: i32,
-    /// 0..max_selector §264
-    pub old_setting: i32,
-    /// 0..max_selector §264
-    pub old_selector_ignored_err: i32,
-    /// integer §264
-    pub sys_time: i32,
-    /// integer §264
-    pub sys_day: i32,
-    /// integer §264
-    pub sys_month: i32,
-    /// integer §264
-    pub sys_year: i32,
-    /// pointer §274
-    pub hash_extra: i32,
-    /// pointer §274
-    pub hash_top: i32,
-    /// pointer §274
-    pub eqtb_top: i32,
-    /// pointer §274
-    pub hash_high: i32,
-    /// boolean §274
-    pub no_new_control_sequence: bool,
-    /// pointer §275
-    pub prim_used: i32,
-    /// 0..save_size §293
-    pub max_save_stack: i32,
-    /// group_code §293
-    pub cur_group: i32,
-    /// 0..save_size §293
-    pub cur_boundary: i32,
-    /// integer §308
-    pub mag_set: i32,
-    /// 0..max_in_open §326
-    pub open_parens: i32,
-    /// 0..stack_size §332
-    pub base_ptr: i32,
-    /// pointer §355
-    pub par_loc: i32,
-    /// halfword §355
-    pub par_token: i32,
-    /// boolean §383
-    pub force_eof: bool,
-    /// small_number §464
-    pub radix: i32,
-    /// glue_ord §473
-    pub cur_order: i32,
-    /// integer §515
-    pub if_line: i32,
-    /// integer §519
-    pub skip_line: i32,
-    /// str_number §538
-    pub cur_name: i32,
-    /// str_number §538
-    pub cur_area: i32,
-    /// str_number §538
-    pub cur_ext: i32,
-    /// pool_pointer §539
-    pub area_delimiter: i32,
-    /// pool_pointer §539
-    pub ext_delimiter: i32,
-    /// integer §546
-    pub format_default_length: i32,
-    /// boolean §553
-    pub name_in_progress: bool,
-    /// str_number §553
-    pub job_name: i32,
-    /// boolean §553
-    pub log_opened: bool,
-    /// str_number §558
-    pub output_file_name: i32,
-    /// str_number §558
-    pub log_name: i32,
-    /// font_index §575
-    pub fmem_ptr: i32,
-    /// internal_font_number §575
-    pub font_ptr: i32,
-    /// four_quarters §581
-    pub null_character: FourQuarters,
-    /// integer §619
-    pub total_pages: i32,
-    /// scaled §619
-    pub max_v: i32,
-    /// scaled §619
-    pub max_h: i32,
-    /// integer §619
-    pub max_push: i32,
-    /// integer §619
-    pub last_bop: i32,
-    /// integer §619
-    pub dead_cycles: i32,
-    /// boolean §619
-    pub doing_leaders: bool,
-    /// quarterword §619
-    pub c: i32,
-    /// internal_font_number §619
-    pub f: i32,
-    /// scaled §619
-    pub rule_ht: i32,
-    /// scaled §619
-    pub rule_dp: i32,
-    /// scaled §619
-    pub rule_wd: i32,
-    /// pointer §619
-    pub g: i32,
-    /// integer §619
-    pub lq: i32,
-    /// integer §619
-    pub lr: i32,
-    /// integer §622
-    pub half_buf: i32,
-    /// integer §622
-    pub dvi_limit: i32,
-    /// integer §622
-    pub dvi_ptr: i32,
-    /// integer §622
-    pub dvi_offset: i32,
-    /// integer §622
-    pub dvi_gone: i32,
-    /// pointer §632
-    pub down_ptr: i32,
-    /// pointer §632
-    pub right_ptr: i32,
-    /// scaled §643
-    pub dvi_h: i32,
-    /// scaled §643
-    pub dvi_v: i32,
-    /// scaled §643
-    pub cur_h: i32,
-    /// scaled §643
-    pub cur_v: i32,
-    /// internal_font_number §643
-    pub dvi_f: i32,
-    /// integer §643
-    pub cur_s: i32,
-    /// integer §676
-    pub pdf_mem_size: i32,
-    /// integer §676
-    pub pdf_mem_ptr: i32,
-    /// integer §680
-    pub pdf_buf_size: i32,
-    /// integer §680
-    pub pdf_ptr: i32,
-    /// integer §680
-    pub pdf_os_buf_size: i32,
-    /// pointer §680
-    pub pdf_os_objidx: i32,
-    /// integer §680
-    pub pdf_os_cntr: i32,
-    /// integer §680
-    pub pdf_op_ptr: i32,
-    /// integer §680
-    pub pdf_os_ptr: i32,
-    /// boolean §680
-    pub pdf_os_mode: bool,
-    /// boolean §680
-    pub pdf_os_enable: bool,
-    /// integer §680
-    pub pdf_os_cur_objnum: i32,
-    /// longinteger §680
-    pub pdf_gone: i64,
-    /// longinteger §680
-    pub pdf_save_offset: i64,
-    /// integer §680
-    pub zip_write_state: i32,
-    /// integer §680
-    pub fixed_pdf_major_version: i32,
-    /// integer §680
-    pub fixed_pdf_minor_version: i32,
-    /// integer §680
-    pub fixed_pdf_objcompresslevel: i32,
-    /// boolean §680
-    pub pdf_version_written: bool,
-    /// integer §680
-    pub fixed_pdfoutput: i32,
-    /// boolean §680
-    pub fixed_pdfoutput_set: bool,
-    /// integer §680
-    pub fixed_gamma: i32,
-    /// integer §680
-    pub fixed_image_gamma: i32,
-    /// boolean §680
-    pub fixed_image_hicolor: bool,
-    /// integer §680
-    pub fixed_image_apply_gamma: i32,
-    /// integer §680
-    pub epochseconds: i32,
-    /// integer §680
-    pub microseconds: i32,
-    /// integer §680
-    pub fixed_pdf_draftmode: i32,
-    /// boolean §680
-    pub fixed_pdf_draftmode_set: bool,
-    /// integer §680
-    pub pdf_page_group_val: i32,
-    /// scaled §687
-    pub one_bp: i32,
-    /// scaled §687
-    pub one_hundred_bp: i32,
-    /// scaled §687
-    pub one_hundred_inch: i32,
-    /// integer §687
-    pub one_inch: i32,
-    /// integer §687
-    pub scaled_out: i32,
-    /// boolean §687
-    pub init_pdf_output: bool,
-    /// integer §687
-    pub adv_char_width_s: i32,
-    /// scaled §687
-    pub adv_char_width_s_out: i32,
-    /// internal_font_number §691
-    pub pdf_f: i32,
-    /// scaled §691
-    pub pdf_h: i32,
-    /// scaled §691
-    pub pdf_v: i32,
-    /// scaled §691
-    pub pdf_tj_start_h: i32,
-    /// scaled §691
-    pub cur_delta_h: i32,
-    /// scaled §691
-    pub pdf_delta_h: i32,
-    /// scaled §691
-    pub pdf_origin_h: i32,
-    /// scaled §691
-    pub pdf_origin_v: i32,
-    /// boolean §691
-    pub pdf_doing_string: bool,
-    /// boolean §691
-    pub pdf_doing_text: bool,
-    /// scaled §691
-    pub min_bp_val: i32,
-    /// scaled §691
-    pub min_font_val: i32,
-    /// integer §691
-    pub fixed_pk_resolution: i32,
-    /// integer §691
-    pub fixed_decimal_digits: i32,
-    /// integer §691
-    pub fixed_gen_tounicode: i32,
-    /// integer §691
-    pub fixed_inclusion_copy_font: i32,
-    /// integer §691
-    pub pk_scale_factor: i32,
-    /// integer §691
-    pub pdf_output_option: i32,
-    /// integer §691
-    pub pdf_output_value: i32,
-    /// integer §691
-    pub pdf_draftmode_option: i32,
-    /// integer §691
-    pub pdf_draftmode_value: i32,
-    /// integer §691
-    pub pdf_cur_Tm_a: i32,
-    /// internal_font_number §691
-    pub pdf_last_f: i32,
-    /// internal_font_number §691
-    pub pdf_last_fs: i32,
-    /// internal_font_number §691
-    pub pdf_dummy_font: i32,
-    /// integer §696
-    pub obj_tab_size: i32,
-    /// integer §696
-    pub pages_tail: i32,
-    /// integer §696
-    pub obj_ptr: i32,
-    /// integer §696
-    pub sys_obj_ptr: i32,
-    /// integer §696
-    pub pdf_last_pages: i32,
-    /// integer §696
-    pub pdf_last_page: i32,
-    /// integer §696
-    pub pdf_last_stream: i32,
-    /// longinteger §696
-    pub pdf_stream_length: i64,
-    /// longinteger §696
-    pub pdf_stream_length_offset: i64,
-    /// boolean §696
-    pub pdf_seek_write_length: bool,
-    /// eight_bits §696
-    pub pdf_last_byte: i32,
-    /// integer §696
-    pub pdf_append_list_arg: i32,
-    /// integer §696
-    pub ff: i32,
-    /// integer §696
-    pub pdf_box_spec_media: i32,
-    /// integer §696
-    pub pdf_box_spec_crop: i32,
-    /// integer §696
-    pub pdf_box_spec_bleed: i32,
-    /// integer §696
-    pub pdf_box_spec_trim: i32,
-    /// integer §696
-    pub pdf_box_spec_art: i32,
-    /// integer §701
-    pub pdf_image_procset: i32,
-    /// boolean §701
-    pub pdf_text_procset: bool,
-    /// pointer §708
-    pub pdf_font_list: i32,
-    /// str_number §708
-    pub pdf_resname_prefix: i32,
-    /// str_number §708
-    pub last_tokens_string: i32,
-    /// integer §710
-    pub vf_packet_length: i32,
-    /// internal_font_number §710
-    pub vf_nf: i32,
-    /// memory_word §710
-    pub tmp_w: Word,
-    /// 0..vf_max_recursion §723
-    pub vf_cur_s: i32,
-    /// vf_stack_index §723
-    pub vf_stack_ptr: i32,
-    /// integer §774
-    pub saved_pdf_cur_form: i32,
-    /// str_number §811
-    pub pdftex_banner: i32,
-    /// integer §818
-    pub last_badness: i32,
-    /// pointer §819
-    pub adjust_tail: i32,
-    /// integer §821
-    pub font_expand_ratio: i32,
-    /// pointer §821
-    pub last_leftmost_char: i32,
-    /// pointer §821
-    pub last_rightmost_char: i32,
-    /// 0..max_hlist_stack §821
-    pub hlist_stack_level: i32,
-    /// pointer §829
-    pub pre_adjust_tail: i32,
-    /// integer §837
-    pub pack_begin_line: i32,
-    /// two_halves §860
-    pub empty_field: Word,
-    /// four_quarters §860
-    pub null_delimiter: FourQuarters,
-    /// pointer §895
-    pub cur_mlist: i32,
-    /// small_number §895
-    pub cur_style: i32,
-    /// small_number §895
-    pub cur_size: i32,
-    /// scaled §895
-    pub cur_mu: i32,
-    /// boolean §895
-    pub mlist_penalties: bool,
-    /// internal_font_number §900
-    pub cur_f: i32,
-    /// quarterword §900
-    pub cur_c: i32,
-    /// four_quarters §900
-    pub cur_i: FourQuarters,
-    /// integer §940
-    pub magic_offset: i32,
-    /// pointer §946
-    pub cur_align: i32,
-    /// pointer §946
-    pub cur_span: i32,
-    /// pointer §946
-    pub cur_loop: i32,
-    /// pointer §946
-    pub align_ptr: i32,
-    /// pointer §946
-    pub cur_head: i32,
-    /// pointer §946
-    pub cur_tail: i32,
-    /// pointer §946
-    pub cur_pre_head: i32,
-    /// pointer §946
-    pub cur_pre_tail: i32,
-    /// pointer §990
-    pub just_box: i32,
-    /// pointer §997
-    pub passive: i32,
-    /// pointer §997
-    pub printed_node: i32,
-    /// halfword §997
-    pub pass_number: i32,
-    /// boolean §999
-    pub auto_breaking: bool,
-    /// pointer §999
-    pub prev_p: i32,
-    /// pointer §999
-    pub first_p: i32,
-    /// pointer §999
-    pub prev_char_p: i32,
-    /// pointer §999
-    pub next_char_p: i32,
-    /// boolean §999
-    pub try_prev_break: bool,
-    /// pointer §999
-    pub prev_legal: i32,
-    /// pointer §999
-    pub prev_prev_legal: i32,
-    /// boolean §999
-    pub prev_auto_breaking: bool,
-    /// pointer §999
-    pub rejected_cur_p: i32,
-    /// boolean §999
-    pub before_rejected_cur_p: bool,
-    /// integer §999
-    pub max_stretch_ratio: i32,
-    /// integer §999
-    pub max_shrink_ratio: i32,
-    /// integer §999
-    pub cur_font_step: i32,
-    /// boolean §1001
-    pub no_shrink_error_yet: bool,
-    /// pointer §1004
-    pub cur_p: i32,
-    /// boolean §1004
-    pub second_pass: bool,
-    /// boolean §1004
-    pub final_pass: bool,
-    /// integer §1004
-    pub threshold: i32,
-    /// halfword §1023
-    pub easy_line: i32,
-    /// halfword §1023
-    pub last_special_line: i32,
-    /// scaled §1023
-    pub first_width: i32,
-    /// scaled §1023
-    pub second_width: i32,
-    /// scaled §1023
-    pub first_indent: i32,
-    /// scaled §1023
-    pub second_indent: i32,
-    /// pointer §1048
-    pub best_bet: i32,
-    /// halfword §1048
-    pub best_line: i32,
-    /// integer §1048
-    pub actual_looseness: i32,
-    /// integer §1048
-    pub line_diff: i32,
-    /// 0..64 §1069
-    pub hn: i32,
-    /// pointer §1069
-    pub ha: i32,
-    /// pointer §1069
-    pub hb: i32,
-    /// internal_font_number §1069
-    pub hf: i32,
-    /// integer §1069
-    pub hyf_char: i32,
-    /// ASCII_code §1069
-    pub cur_lang: i32,
-    /// ASCII_code §1069
-    pub init_cur_lang: i32,
-    /// integer §1069
-    pub l_hyf: i32,
-    /// integer §1069
-    pub r_hyf: i32,
-    /// integer §1069
-    pub init_l_hyf: i32,
-    /// integer §1069
-    pub init_r_hyf: i32,
-    /// halfword §1069
-    pub hyf_bchar: i32,
-    /// pointer §1077
-    pub init_list: i32,
-    /// boolean §1077
-    pub init_lig: bool,
-    /// boolean §1077
-    pub init_lft: bool,
-    /// small_number §1082
-    pub hyphen_passed: i32,
-    /// halfword §1084
-    pub cur_l: i32,
-    /// halfword §1084
-    pub cur_r: i32,
-    /// pointer §1084
-    pub cur_q: i32,
-    /// pointer §1084
-    pub lig_stack: i32,
-    /// boolean §1084
-    pub ligature_present: bool,
-    /// boolean §1084
-    pub lft_hit: bool,
-    /// boolean §1084
-    pub rt_hit: bool,
-    /// integer §1103
-    pub hyph_count: i32,
-    /// integer §1103
-    pub hyph_next: i32,
-    /// 0..trie_op_size §1120
-    pub trie_op_ptr: i32,
-    /// trie_opcode §1120
-    pub max_op_used: i32,
-    /// boolean §1120
-    pub small_op: bool,
-    /// trie_pointer §1124
-    pub trie_ptr: i32,
-    /// trie_pointer §1127
-    pub trie_max: i32,
-    /// boolean §1127
-    pub trie_not_ready: bool,
-    /// scaled §1148
-    pub best_height_plus_depth: i64,
-    /// pointer §1157
-    pub page_tail: i32,
-    /// empty..box_there §1157
-    pub page_contents: i32,
-    /// scaled §1157
-    pub page_max_depth: i32,
-    /// pointer §1157
-    pub best_page_break: i32,
-    /// scaled §1157
-    pub best_size: i64,
-    /// pointer §1159
-    pub last_glue: i32,
-    /// integer §1159
-    pub last_penalty: i32,
-    /// scaled §1159
-    pub last_kern: i32,
-    /// integer §1159
-    pub last_node_type: i32,
-    /// boolean §1166
-    pub output_active: bool,
-    /// boolean §1166
-    pub output_can_end: bool,
-    /// internal_font_number §1209
-    pub main_f: i32,
-    /// four_quarters §1209
-    pub main_i: FourQuarters,
-    /// four_quarters §1209
-    pub main_j: FourQuarters,
-    /// font_index §1209
-    pub main_k: i32,
-    /// pointer §1209
-    pub main_p: i32,
-    /// integer §1209
-    pub main_s: i32,
-    /// halfword §1209
-    pub bchar: i32,
-    /// halfword §1209
-    pub false_bchar: i32,
-    /// boolean §1209
-    pub cancel_boundary: bool,
-    /// boolean §1209
-    pub ins_disc: bool,
-    /// pointer §1252
-    pub cur_box: i32,
-    /// halfword §1444
-    pub after_token: i32,
-    /// boolean §1459
-    pub long_help_seen: bool,
-    /// str_number §1477
-    pub format_ident: i32,
-    /// integer §1511
-    pub ready_already: i32,
-    /// pointer §1525
-    pub write_loc: i32,
-    /// integer §1543
-    pub pdf_last_obj: i32,
-    /// integer §1547
-    pub pdf_last_xform: i32,
-    /// integer §1550
-    pub pdf_last_ximage: i32,
-    /// integer §1550
-    pub pdf_last_ximage_pages: i32,
-    /// integer §1550
-    pub pdf_last_ximage_colordepth: i32,
-    /// pointer §1550
-    pub alt_rule: i32,
-    /// boolean §1550
-    pub warn_pdfpagebox: bool,
-    /// integer §1557
-    pub pdf_last_annot: i32,
-    /// integer §1559
-    pub pdf_last_link: i32,
-    /// integer §1570
-    pub pdf_last_x_pos: i32,
-    /// integer §1570
-    pub pdf_last_y_pos: i32,
-    /// integer §1570
-    pub pdf_snapx_refpos: i32,
-    /// integer §1570
-    pub pdf_snapy_refpos: i32,
-    /// integer §1570
-    pub count_do_snapy: i32,
-    /// integer §1583
-    pub pdf_retval: i32,
-    /// scaled §1628
-    pub cur_page_width: i32,
-    /// scaled §1628
-    pub cur_page_height: i32,
-    /// scaled §1628
-    pub cur_h_offset: i32,
-    /// scaled §1628
-    pub cur_v_offset: i32,
-    /// pointer §1628
-    pub pdf_obj_list: i32,
-    /// pointer §1628
-    pub pdf_xform_list: i32,
-    /// pointer §1628
-    pub pdf_ximage_list: i32,
-    /// pointer §1628
-    pub last_thread: i32,
-    /// scaled §1628
-    pub pdf_thread_ht: i32,
-    /// scaled §1628
-    pub pdf_thread_dp: i32,
-    /// scaled §1628
-    pub pdf_thread_wd: i32,
-    /// halfword §1628
-    pub pdf_last_thread_id: i32,
-    /// boolean §1628
-    pub pdf_last_thread_named_id: bool,
-    /// integer §1628
-    pub pdf_thread_level: i32,
-    /// pointer §1628
-    pub pdf_annot_list: i32,
-    /// pointer §1628
-    pub pdf_link_list: i32,
-    /// pointer §1628
-    pub pdf_dest_list: i32,
-    /// pointer §1628
-    pub pdf_bead_list: i32,
-    /// integer §1628
-    pub pdf_obj_count: i32,
-    /// integer §1628
-    pub pdf_xform_count: i32,
-    /// integer §1628
-    pub pdf_ximage_count: i32,
-    /// integer §1628
-    pub pdf_cur_form: i32,
-    /// integer §1628
-    pub pdf_first_outline: i32,
-    /// integer §1628
-    pub pdf_last_outline: i32,
-    /// integer §1628
-    pub pdf_parent_outline: i32,
-    /// scaled §1628
-    pub pdf_xform_width: i32,
-    /// scaled §1628
-    pub pdf_xform_height: i32,
-    /// scaled §1628
-    pub pdf_xform_depth: i32,
-    /// pointer §1628
-    pub pdf_info_toks: i32,
-    /// pointer §1628
-    pub pdf_catalog_toks: i32,
-    /// integer §1628
-    pub pdf_catalog_openaction: i32,
-    /// pointer §1628
-    pub pdf_names_toks: i32,
-    /// integer §1628
-    pub pdf_dest_names_ptr: i32,
-    /// integer §1628
-    pub dest_names_size: i32,
-    /// integer §1628
-    pub pk_dpi: i32,
-    /// integer §1628
-    pub image_orig_x: i32,
-    /// integer §1628
-    pub image_orig_y: i32,
-    /// pointer §1628
-    pub pdf_trailer_toks: i32,
-    /// pointer §1628
-    pub pdf_trailer_id_toks: i32,
-    /// boolean §1628
-    pub gen_faked_interword_space: bool,
-    /// boolean §1628
-    pub gen_running_link: bool,
-    /// str_number §1628
-    pub pdf_space_font_name: i32,
-    /// small_number §1633
-    pub pdf_link_stack_ptr: i32,
-    /// boolean §1640
-    pub is_shipping_page: bool,
-    /// 0..1 §1652
-    pub eTeX_mode: i32,
-    /// boolean §1652
-    pub etex_p: bool,
-    /// pointer §1705
-    pub LR_ptr: i32,
-    /// integer §1705
-    pub LR_problems: i32,
-    /// small_number §1705
-    pub cur_dir: i32,
-    /// pointer §1750
-    pub pseudo_files: i32,
-    /// halfword §1814
-    pub max_reg_num: i32,
-    /// str_number §1814
-    pub max_reg_help_line: i32,
-    /// pointer §1816
-    pub cur_ptr: i32,
-    /// memory_word §1816
-    pub sa_null: Word,
-    /// pointer §1835
-    pub sa_chain: i32,
-    /// quarterword §1835
-    pub sa_level: i32,
-    /// pointer §1842
-    pub last_line_fill: i32,
-    /// boolean §1842
-    pub do_last_line_fit: bool,
-    /// small_number §1842
-    pub active_node_size: i32,
-    /// trie_pointer §1858
-    pub hyph_start: i32,
-    /// trie_pointer §1858
-    pub hyph_index: i32,
-    /// pool_pointer §1867
-    pub edit_name_start: i32,
-    /// integer §1867
-    pub edit_name_length: i32,
-    /// integer §1867
-    pub edit_line: i32,
-    /// cinttype §1867
-    pub ipc_on: i32,
-    /// boolean §1867
-    pub stop_at_space: bool,
-    /// str_number §1869
-    pub save_str_ptr: i32,
-    /// pool_pointer §1869
-    pub save_pool_ptr: i32,
-    /// cinttype §1869
-    pub shellenabledp: i32,
-    /// cinttype §1869
-    pub restrictedshell: i32,
-    /// 0..255 §1869
-    pub k: i32,
-    /// 0..255 §1869
-    pub l: i32,
-    /// boolean §1871
-    pub debug_format_file: bool,
-    /// integer §1878
-    pub expand_depth_count: i32,
-    /// boolean §1881
-    pub mltex_p: bool,
-    /// boolean §1882
-    pub mltex_enabled_p: bool,
-    /// integer §1888
-    pub accent_c: i32,
-    /// integer §1888
-    pub base_c: i32,
-    /// integer §1888
-    pub replace_c: i32,
-    /// four_quarters §1888
-    pub ia_c: FourQuarters,
-    /// four_quarters §1888
-    pub ib_c: FourQuarters,
-    /// real §1888
-    pub base_slant: f64,
-    /// real §1888
-    pub accent_slant: f64,
-    /// scaled §1888
-    pub base_x_height: i32,
-    /// scaled §1888
-    pub base_width: i32,
-    /// scaled §1888
-    pub base_height: i32,
-    /// scaled §1888
-    pub accent_width: i32,
-    /// scaled §1888
-    pub accent_height: i32,
-    /// scaled §1888
-    pub delta: i32,
-    /// integer §1897
-    pub synctexoption: i32,
-    /// integer §1902
-    pub synctexoffset: i32,
-    /// top of the transient token stack tx: \csname, \ifcsname and scan_keyword, whose tokens runaway never shows
-    pub tx_ptr: i32,
-    /// builder mark of the list being defined: def_ref's analogue for runaway
-    pub tb_def_mark: i32,
-    /// builder mark of the macro argument being scanned: temp_head's analogue for runaway
-    pub tb_match_mark: i32,
-    /// builder mark of the template being scanned: hold_head's analogue for runaway
-    pub tb_align_mark: i32,
-    /// live slots in hash_tab, a power of two; 0 until hash.rs initialises it
-    pub hash_tab_size: i32,
-    /// occupied slots in hash_tab
-    pub hash_tab_used: i32,
-    /// first free word of arena
-    pub arena_top: i32,
-    /// WEB's pdf_buf points at pdf_os_buf (true) or pdf_op_buf (false)
-    pub pdf_buf_is_os: bool,
-    /// tex.ch, §590: the byte just read by fget
-    pub tfm_temp: i32,
-    /// tex.ch, §563: 1 if \input, 0 if \openin; open_input's must_exist
-    pub tex_input_type: i32,
+    pub message_printing: bool, // boolean §20
+    pub name_length: i32, // 0..file_name_size §26
+    pub ini_version: bool, // boolean §32
+    pub dump_option: bool, // boolean §32
+    pub dump_line: bool, // boolean §32
+    pub main_memory: i32, // integer §32
+    pub extra_mem_bot: i32, // integer §32
+    pub extra_mem_top: i32, // integer §32
+    pub error_line: i32, // integer §32
+    pub half_error_line: i32, // integer §32
+    pub max_print_line: i32, // integer §32
+    pub max_strings: i32, // integer §32
+    pub strings_free: i32, // integer §32
+    pub string_vacancies: i32, // integer §32
+    pub pool_size: i32, // integer §32
+    pub pool_free: i32, // integer §32
+    pub font_mem_size: i32, // integer §32
+    pub font_max: i32, // integer §32
+    pub font_k: i32, // integer §32
+    pub hyph_size: i32, // integer §32
+    pub trie_size: i32, // integer §32
+    pub buf_size: i32, // integer §32
+    pub stack_size: i32, // integer §32
+    pub max_in_open: i32, // integer §32
+    pub param_size: i32, // integer §32
+    pub nest_size: i32, // integer §32
+    pub save_size: i32, // integer §32
+    pub dvi_buf_size: i32, // integer §32
+    pub expand_depth: i32, // integer §32
+    pub parse_first_line_p: i32, // cinttype §32
+    pub file_line_error_style_p: i32, // cinttype §32
+    pub eight_bit_p: i32, // cinttype §32
+    pub halt_on_error_p: i32, // cinttype §32
+    pub halting_on_error_p: bool, // boolean §32
+    pub quoted_filename: bool, // boolean §32
+    pub init_pool_ptr: i32, // pool_pointer §39
+    pub init_str_ptr: i32, // str_number §39
+    pub trick_count: i32, // integer §54
+    pub first_count: i32, // integer §54
+    pub interaction: i32, // batch_mode..error_stop_mode §73
+    pub interaction_option: i32, // batch_mode..unspecified_mode §73
+    pub deletions_allowed: bool, // boolean §76
+    pub set_box_allowed: bool, // boolean §76
+    pub history: i32, // spotless..fatal_error_stop §76
+    pub error_count: i32, // -1..100 §76
+    pub help_ptr: i32, // 0..6 §79
+    pub use_err_help: bool, // boolean §79
+    pub interrupt: i32, // integer §96
+    pub OK_to_interrupt: bool, // boolean §96
+    pub save_arith_error: bool, // boolean §104
+    pub arith_error: bool, // boolean §104
+    pub remainder: i32, // scaled §104
+    pub j_random: i32, // 0..54 §110
+    pub random_seed: i32, // scaled §110
+    pub temp_ptr: i32, // pointer §133
+    pub mem_end: i32, // pointer §136
+    pub font_in_short_display: i32, // integer §191
+    pub depth_threshold: i32, // integer §199
+    pub breadth_max: i32, // integer §199
+    pub nest_ptr: i32, // 0..nest_size §231
+    pub max_nest_stack: i32, // 0..nest_size §231
+    pub shown_mode: i32, // -mmode..mmode §231
+    pub save_tail: i32, // pointer §231
+    pub prev_tail: i32, // pointer §231
+    pub old_setting: i32, // 0..max_selector §264
+    pub old_selector_ignored_err: i32, // 0..max_selector §264
+    pub sys_time: i32, // integer §264
+    pub sys_day: i32, // integer §264
+    pub sys_month: i32, // integer §264
+    pub sys_year: i32, // integer §264
+    pub hash_extra: i32, // pointer §274
+    pub hash_top: i32, // pointer §274
+    pub eqtb_top: i32, // pointer §274
+    pub hash_high: i32, // pointer §274
+    pub no_new_control_sequence: bool, // boolean §274
+    pub prim_used: i32, // pointer §275
+    pub max_save_stack: i32, // 0..save_size §293
+    pub cur_group: i32, // group_code §293
+    pub cur_boundary: i32, // 0..save_size §293
+    pub mag_set: i32, // integer §308
+    pub open_parens: i32, // 0..max_in_open §326
+    pub base_ptr: i32, // 0..stack_size §332
+    pub par_loc: i32, // pointer §355
+    pub par_token: i32, // halfword §355
+    pub force_eof: bool, // boolean §383
+    pub radix: i32, // small_number §464
+    pub cur_order: i32, // glue_ord §473
+    pub if_line: i32, // integer §515
+    pub skip_line: i32, // integer §519
+    pub cur_name: i32, // str_number §538
+    pub cur_area: i32, // str_number §538
+    pub cur_ext: i32, // str_number §538
+    pub area_delimiter: i32, // pool_pointer §539
+    pub ext_delimiter: i32, // pool_pointer §539
+    pub format_default_length: i32, // integer §546
+    pub name_in_progress: bool, // boolean §553
+    pub job_name: i32, // str_number §553
+    pub log_opened: bool, // boolean §553
+    pub output_file_name: i32, // str_number §558
+    pub log_name: i32, // str_number §558
+    pub fmem_ptr: i32, // font_index §575
+    pub font_ptr: i32, // internal_font_number §575
+    pub null_character: FourQuarters, // four_quarters §581
+    pub total_pages: i32, // integer §619
+    pub max_v: i32, // scaled §619
+    pub max_h: i32, // scaled §619
+    pub max_push: i32, // integer §619
+    pub last_bop: i32, // integer §619
+    pub dead_cycles: i32, // integer §619
+    pub doing_leaders: bool, // boolean §619
+    pub c: i32, // quarterword §619
+    pub f: i32, // internal_font_number §619
+    pub rule_ht: i32, // scaled §619
+    pub rule_dp: i32, // scaled §619
+    pub rule_wd: i32, // scaled §619
+    pub g: i32, // pointer §619
+    pub lq: i32, // integer §619
+    pub lr: i32, // integer §619
+    pub half_buf: i32, // integer §622
+    pub dvi_limit: i32, // integer §622
+    pub dvi_ptr: i32, // integer §622
+    pub dvi_offset: i32, // integer §622
+    pub dvi_gone: i32, // integer §622
+    pub down_ptr: i32, // pointer §632
+    pub right_ptr: i32, // pointer §632
+    pub dvi_h: i32, // scaled §643
+    pub dvi_v: i32, // scaled §643
+    pub cur_h: i32, // scaled §643
+    pub cur_v: i32, // scaled §643
+    pub dvi_f: i32, // internal_font_number §643
+    pub cur_s: i32, // integer §643
+    pub pdf_mem_size: i32, // integer §676
+    pub pdf_mem_ptr: i32, // integer §676
+    pub pdf_buf_size: i32, // integer §680
+    pub pdf_ptr: i32, // integer §680
+    pub pdf_os_buf_size: i32, // integer §680
+    pub pdf_os_objidx: i32, // pointer §680
+    pub pdf_os_cntr: i32, // integer §680
+    pub pdf_op_ptr: i32, // integer §680
+    pub pdf_os_ptr: i32, // integer §680
+    pub pdf_os_mode: bool, // boolean §680
+    pub pdf_os_enable: bool, // boolean §680
+    pub pdf_os_cur_objnum: i32, // integer §680
+    pub pdf_gone: i64, // longinteger §680
+    pub pdf_save_offset: i64, // longinteger §680
+    pub zip_write_state: i32, // integer §680
+    pub fixed_pdf_major_version: i32, // integer §680
+    pub fixed_pdf_minor_version: i32, // integer §680
+    pub fixed_pdf_objcompresslevel: i32, // integer §680
+    pub pdf_version_written: bool, // boolean §680
+    pub fixed_pdfoutput: i32, // integer §680
+    pub fixed_pdfoutput_set: bool, // boolean §680
+    pub fixed_gamma: i32, // integer §680
+    pub fixed_image_gamma: i32, // integer §680
+    pub fixed_image_hicolor: bool, // boolean §680
+    pub fixed_image_apply_gamma: i32, // integer §680
+    pub epochseconds: i32, // integer §680
+    pub microseconds: i32, // integer §680
+    pub fixed_pdf_draftmode: i32, // integer §680
+    pub fixed_pdf_draftmode_set: bool, // boolean §680
+    pub pdf_page_group_val: i32, // integer §680
+    pub one_bp: i32, // scaled §687
+    pub one_hundred_bp: i32, // scaled §687
+    pub one_hundred_inch: i32, // scaled §687
+    pub one_inch: i32, // integer §687
+    pub scaled_out: i32, // integer §687
+    pub init_pdf_output: bool, // boolean §687
+    pub adv_char_width_s: i32, // integer §687
+    pub adv_char_width_s_out: i32, // scaled §687
+    pub pdf_f: i32, // internal_font_number §691
+    pub pdf_h: i32, // scaled §691
+    pub pdf_v: i32, // scaled §691
+    pub pdf_tj_start_h: i32, // scaled §691
+    pub pdf_delta_h: i32, // scaled §691
+    pub pdf_origin_h: i32, // scaled §691
+    pub pdf_origin_v: i32, // scaled §691
+    pub pdf_doing_string: bool, // boolean §691
+    pub pdf_doing_text: bool, // boolean §691
+    pub min_bp_val: i32, // scaled §691
+    pub fixed_pk_resolution: i32, // integer §691
+    pub fixed_decimal_digits: i32, // integer §691
+    pub fixed_gen_tounicode: i32, // integer §691
+    pub fixed_inclusion_copy_font: i32, // integer §691
+    pub pk_scale_factor: i32, // integer §691
+    pub pdf_output_option: i32, // integer §691
+    pub pdf_output_value: i32, // integer §691
+    pub pdf_draftmode_option: i32, // integer §691
+    pub pdf_draftmode_value: i32, // integer §691
+    pub pdf_cur_Tm_a: i32, // integer §691
+    pub pdf_last_f: i32, // internal_font_number §691
+    pub pdf_last_fs: i32, // internal_font_number §691
+    pub pdf_dummy_font: i32, // internal_font_number §691
+    pub obj_tab_size: i32, // integer §696
+    pub pages_tail: i32, // integer §696
+    pub obj_ptr: i32, // integer §696
+    pub sys_obj_ptr: i32, // integer §696
+    pub pdf_last_pages: i32, // integer §696
+    pub pdf_last_page: i32, // integer §696
+    pub pdf_last_stream: i32, // integer §696
+    pub pdf_stream_length: i64, // longinteger §696
+    pub pdf_stream_length_offset: i64, // longinteger §696
+    pub pdf_seek_write_length: bool, // boolean §696
+    pub ff: i32, // integer §696
+    pub pdf_box_spec_media: i32, // integer §696
+    pub pdf_box_spec_crop: i32, // integer §696
+    pub pdf_box_spec_bleed: i32, // integer §696
+    pub pdf_box_spec_trim: i32, // integer §696
+    pub pdf_box_spec_art: i32, // integer §696
+    pub pdf_image_procset: i32, // integer §701
+    pub pdf_text_procset: bool, // boolean §701
+    pub pdf_font_list: i32, // pointer §708
+    pub pdf_resname_prefix: i32, // str_number §708
+    pub last_tokens_string: i32, // str_number §708
+    pub vf_packet_length: i32, // integer §710
+    pub vf_nf: i32, // internal_font_number §710
+    pub tmp_w: Word, // memory_word §710
+    pub vf_cur_s: i32, // 0..vf_max_recursion §723
+    pub vf_stack_ptr: i32, // vf_stack_index §723
+    pub saved_pdf_cur_form: i32, // integer §774
+    pub pdftex_banner: i32, // str_number §811
+    pub last_badness: i32, // integer §818
+    pub adjust_tail: i32, // pointer §819
+    pub font_expand_ratio: i32, // integer §821
+    pub last_leftmost_char: i32, // pointer §821
+    pub last_rightmost_char: i32, // pointer §821
+    pub hlist_stack_level: i32, // 0..max_hlist_stack §821
+    pub pre_adjust_tail: i32, // pointer §829
+    pub pack_begin_line: i32, // integer §837
+    pub empty_field: Word, // two_halves §860
+    pub null_delimiter: FourQuarters, // four_quarters §860
+    pub cur_mlist: i32, // pointer §895
+    pub cur_style: i32, // small_number §895
+    pub cur_size: i32, // small_number §895
+    pub cur_mu: i32, // scaled §895
+    pub mlist_penalties: bool, // boolean §895
+    pub cur_f: i32, // internal_font_number §900
+    pub cur_c: i32, // quarterword §900
+    pub cur_i: FourQuarters, // four_quarters §900
+    pub cur_align: i32, // pointer §946
+    pub cur_span: i32, // pointer §946
+    pub cur_loop: i32, // pointer §946
+    pub align_ptr: i32, // pointer §946
+    pub cur_head: i32, // pointer §946
+    pub cur_tail: i32, // pointer §946
+    pub cur_pre_head: i32, // pointer §946
+    pub cur_pre_tail: i32, // pointer §946
+    pub just_box: i32, // pointer §990
+    pub passive: i32, // pointer §997
+    pub printed_node: i32, // pointer §997
+    pub pass_number: i32, // halfword §997
+    pub auto_breaking: bool, // boolean §999
+    pub prev_p: i32, // pointer §999
+    pub first_p: i32, // pointer §999
+    pub prev_char_p: i32, // pointer §999
+    pub max_stretch_ratio: i32, // integer §999
+    pub max_shrink_ratio: i32, // integer §999
+    pub cur_font_step: i32, // integer §999
+    pub no_shrink_error_yet: bool, // boolean §1001
+    pub cur_p: i32, // pointer §1004
+    pub second_pass: bool, // boolean §1004
+    pub final_pass: bool, // boolean §1004
+    pub threshold: i32, // integer §1004
+    pub easy_line: i32, // halfword §1023
+    pub last_special_line: i32, // halfword §1023
+    pub first_width: i32, // scaled §1023
+    pub second_width: i32, // scaled §1023
+    pub first_indent: i32, // scaled §1023
+    pub second_indent: i32, // scaled §1023
+    pub best_bet: i32, // pointer §1048
+    pub best_line: i32, // halfword §1048
+    pub actual_looseness: i32, // integer §1048
+    pub line_diff: i32, // integer §1048
+    pub hn: i32, // 0..64 §1069
+    pub ha: i32, // pointer §1069
+    pub hb: i32, // pointer §1069
+    pub hf: i32, // internal_font_number §1069
+    pub hyf_char: i32, // integer §1069
+    pub cur_lang: i32, // ASCII_code §1069
+    pub init_cur_lang: i32, // ASCII_code §1069
+    pub l_hyf: i32, // integer §1069
+    pub r_hyf: i32, // integer §1069
+    pub init_l_hyf: i32, // integer §1069
+    pub init_r_hyf: i32, // integer §1069
+    pub hyf_bchar: i32, // halfword §1069
+    pub init_list: i32, // pointer §1077
+    pub init_lig: bool, // boolean §1077
+    pub init_lft: bool, // boolean §1077
+    pub hyphen_passed: i32, // small_number §1082
+    pub cur_l: i32, // halfword §1084
+    pub cur_r: i32, // halfword §1084
+    pub cur_q: i32, // pointer §1084
+    pub lig_stack: i32, // pointer §1084
+    pub ligature_present: bool, // boolean §1084
+    pub lft_hit: bool, // boolean §1084
+    pub rt_hit: bool, // boolean §1084
+    pub hyph_count: i32, // integer §1103
+    pub hyph_next: i32, // integer §1103
+    pub trie_op_ptr: i32, // 0..trie_op_size §1120
+    pub max_op_used: i32, // trie_opcode §1120
+    pub trie_ptr: i32, // trie_pointer §1124
+    pub trie_max: i32, // trie_pointer §1127
+    pub trie_not_ready: bool, // boolean §1127
+    pub best_height_plus_depth: i64, // scaled §1148
+    pub page_tail: i32, // pointer §1157
+    pub page_contents: i32, // empty..box_there §1157
+    pub page_max_depth: i32, // scaled §1157
+    pub best_page_break: i32, // pointer §1157
+    pub best_size: i64, // scaled §1157
+    pub last_glue: i32, // pointer §1159
+    pub last_penalty: i32, // integer §1159
+    pub last_kern: i32, // scaled §1159
+    pub last_node_type: i32, // integer §1159
+    pub output_active: bool, // boolean §1166
+    pub output_can_end: bool, // boolean §1166
+    pub main_f: i32, // internal_font_number §1209
+    pub main_i: FourQuarters, // four_quarters §1209
+    pub main_j: FourQuarters, // four_quarters §1209
+    pub main_k: i32, // font_index §1209
+    pub main_p: i32, // pointer §1209
+    pub main_s: i32, // integer §1209
+    pub bchar: i32, // halfword §1209
+    pub false_bchar: i32, // halfword §1209
+    pub cancel_boundary: bool, // boolean §1209
+    pub ins_disc: bool, // boolean §1209
+    pub cur_box: i32, // pointer §1252
+    pub after_token: i32, // halfword §1444
+    pub long_help_seen: bool, // boolean §1459
+    pub format_ident: i32, // str_number §1477
+    pub ready_already: i32, // integer §1511
+    pub write_loc: i32, // pointer §1525
+    pub pdf_last_obj: i32, // integer §1543
+    pub pdf_last_xform: i32, // integer §1547
+    pub pdf_last_ximage: i32, // integer §1550
+    pub pdf_last_ximage_pages: i32, // integer §1550
+    pub pdf_last_ximage_colordepth: i32, // integer §1550
+    pub alt_rule: i32, // pointer §1550
+    pub warn_pdfpagebox: bool, // boolean §1550
+    pub pdf_last_annot: i32, // integer §1557
+    pub pdf_last_link: i32, // integer §1559
+    pub pdf_last_x_pos: i32, // integer §1570
+    pub pdf_last_y_pos: i32, // integer §1570
+    pub pdf_snapx_refpos: i32, // integer §1570
+    pub pdf_snapy_refpos: i32, // integer §1570
+    pub count_do_snapy: i32, // integer §1570
+    pub pdf_retval: i32, // integer §1583
+    pub cur_page_width: i32, // scaled §1628
+    pub cur_page_height: i32, // scaled §1628
+    pub cur_h_offset: i32, // scaled §1628
+    pub cur_v_offset: i32, // scaled §1628
+    pub pdf_obj_list: i32, // pointer §1628
+    pub pdf_xform_list: i32, // pointer §1628
+    pub pdf_ximage_list: i32, // pointer §1628
+    pub last_thread: i32, // pointer §1628
+    pub pdf_thread_ht: i32, // scaled §1628
+    pub pdf_thread_dp: i32, // scaled §1628
+    pub pdf_thread_wd: i32, // scaled §1628
+    pub pdf_last_thread_id: i32, // halfword §1628
+    pub pdf_last_thread_named_id: bool, // boolean §1628
+    pub pdf_thread_level: i32, // integer §1628
+    pub pdf_annot_list: i32, // pointer §1628
+    pub pdf_link_list: i32, // pointer §1628
+    pub pdf_dest_list: i32, // pointer §1628
+    pub pdf_bead_list: i32, // pointer §1628
+    pub pdf_obj_count: i32, // integer §1628
+    pub pdf_xform_count: i32, // integer §1628
+    pub pdf_ximage_count: i32, // integer §1628
+    pub pdf_cur_form: i32, // integer §1628
+    pub pdf_first_outline: i32, // integer §1628
+    pub pdf_last_outline: i32, // integer §1628
+    pub pdf_parent_outline: i32, // integer §1628
+    pub pdf_xform_width: i32, // scaled §1628
+    pub pdf_xform_height: i32, // scaled §1628
+    pub pdf_xform_depth: i32, // scaled §1628
+    pub pdf_info_toks: i32, // pointer §1628
+    pub pdf_catalog_toks: i32, // pointer §1628
+    pub pdf_catalog_openaction: i32, // integer §1628
+    pub pdf_names_toks: i32, // pointer §1628
+    pub pdf_dest_names_ptr: i32, // integer §1628
+    pub dest_names_size: i32, // integer §1628
+    pub pk_dpi: i32, // integer §1628
+    pub pdf_trailer_toks: i32, // pointer §1628
+    pub pdf_trailer_id_toks: i32, // pointer §1628
+    pub gen_faked_interword_space: bool, // boolean §1628
+    pub gen_running_link: bool, // boolean §1628
+    pub pdf_space_font_name: i32, // str_number §1628
+    pub pdf_link_stack_ptr: i32, // small_number §1633
+    pub is_shipping_page: bool, // boolean §1640
+    pub eTeX_mode: i32, // 0..1 §1652
+    pub etex_p: bool, // boolean §1652
+    pub LR_ptr: i32, // pointer §1705
+    pub LR_problems: i32, // integer §1705
+    pub cur_dir: i32, // small_number §1705
+    pub pseudo_files: i32, // pointer §1750
+    pub max_reg_num: i32, // halfword §1814
+    pub max_reg_help_line: i32, // str_number §1814
+    pub cur_ptr: i32, // pointer §1816
+    pub sa_null: Word, // memory_word §1816
+    pub sa_chain: i32, // pointer §1835
+    pub sa_level: i32, // quarterword §1835
+    pub last_line_fill: i32, // pointer §1842
+    pub do_last_line_fit: bool, // boolean §1842
+    pub active_node_size: i32, // small_number §1842
+    pub hyph_start: i32, // trie_pointer §1858
+    pub hyph_index: i32, // trie_pointer §1858
+    pub edit_name_start: i32, // pool_pointer §1867
+    pub edit_name_length: i32, // integer §1867
+    pub edit_line: i32, // integer §1867
+    pub stop_at_space: bool, // boolean §1867
+    pub shellenabledp: i32, // cinttype §1869
+    pub restrictedshell: i32, // cinttype §1869
+    pub k: i32, // 0..255 §1869
+    pub l: i32, // 0..255 §1869
+    pub debug_format_file: bool, // boolean §1871
+    pub expand_depth_count: i32, // integer §1878
+    pub synctexoption: i32, // integer §1897
+    pub synctexoffset: i32, // integer §1902
+    pub tx_ptr: i32, // top of the transient token stack tx: \csname, \ifcsname and scan_keyword, whose tokens runaway never shows
+    pub tb_def_mark: i32, // builder mark of the list being defined: def_ref's analogue for runaway
+    pub tb_match_mark: i32, // builder mark of the macro argument being scanned: temp_head's analogue for runaway
+    pub tb_align_mark: i32, // builder mark of the template being scanned: hold_head's analogue for runaway
+    pub hash_tab_size: i32, // live slots in hash_tab, a power of two; 0 until hash.rs initialises it
+    pub hash_tab_used: i32, // occupied slots in hash_tab
+    pub arena_top: i32, // first free word of arena
+    pub pdf_buf_is_os: bool, // WEB's pdf_buf points at pdf_os_buf (true) or pdf_op_buf (false)
+    pub tfm_temp: i32, // tex.ch, §590: the byte just read by fget
+    pub tex_input_type: i32, // tex.ch, §563: 1 if \input, 0 if \openin; open_input's must_exist
     // ---- small arrays ----
-    /// array [text_char] of ASCII_code §20
-    pub xord: A<u8, 256>,
-    /// array [ASCII_code] of text_char §20
-    pub xchr: A<u8, 256>,
-    /// array [ASCII_code] of ASCII_code §20
-    pub xprn: A<u8, 256>,
-    /// array[0..22] of 0..15 §54
-    pub dig: A<i32, 23>,
-    /// array[0..ssup_error_line] of ASCII_code §54
-    pub trick_buf: A<i32, 256>,
-    /// array[0..54] of integer §110
-    pub randoms: A<i32, 55>,
-    /// array[0..30] of integer §117
-    pub two_to_the: A<i32, 31>,
-    /// array[1..28] of integer §117
-    pub spec_log: A<i32, 29>,
-    /// packed array [0..9] of boolean §183
-    pub free: A<bool, 10>,
-    /// packed array [0..9] of boolean §183
-    pub was_free: A<bool, 10>,
-    /// array [0..prim_size] of two_halves §275
-    pub prim: A<Word, 2101>,
-    /// ^integer §326
-    pub line_stack: A<i32, MAX_IN_OPEN_CAP>,
-    /// ^str_number §326
-    pub source_filename_stack: A<i32, MAX_IN_OPEN_CAP>,
-    /// ^str_number §326
-    pub full_source_filename_stack: A<i32, MAX_IN_OPEN_CAP>,
-    /// array[top_mark_code..split_bot_mark_code] of pointer §408
-    pub cur_mark: A<i32, 5>,
-    /// array[0..8] of pointer §414
-    pub pstack: A<i32, 9>,
-    /// array[0..16] of normal..closed §506
-    pub read_open: A<i32, 17>,
-    /// ^eight_bits §680
-    pub pdf_op_buf: A<u8, {PDF_OP_BUF_SIZE as usize + 1}>,
-    /// ^integer §680
-    pub pdf_os_objnum: A<i32, {PDF_OS_MAX_OBJS as usize + 1}>,
-    /// ^integer §680
-    pub pdf_os_objoff: A<i32, {PDF_OS_MAX_OBJS as usize + 1}>,
-    /// array[0..9] of integer §687
-    pub ten_pow: A<i32, 10>,
-    /// array[1..head_tab_max] of integer §696
-    pub head_tab: A<i32, 11>,
-    /// array [vf_stack_index] of vf_stack_record §723
-    pub vf_stack: A<VfStackRecord, 101>,
-    /// array[glue_ord] of scaled §818
-    pub total_stretch: A<i64, 4>,
-    /// array[glue_ord] of scaled §818
-    pub total_shrink: A<i64, 4>,
-    /// array[0..max_hlist_stack] of pointer §821
-    pub hlist_stack: A<i32, 513>,
-    /// array[1..8] of scaled §999
-    pub active_width: A<i64, 9>,
-    /// array[1..8] of scaled §999
-    pub cur_active_width: A<i64, 9>,
-    /// array[1..8] of scaled §999
-    pub background: A<i64, 9>,
-    /// array[1..8] of scaled §999
-    pub break_width: A<i64, 9>,
-    /// array[1..8] of scaled §999
-    pub prev_active_width: A<i64, 9>,
-    /// array[very_loose_fit..tight_fit] of integer §1009
-    pub minimal_demerits: A<i64, 4>,
-    /// integer §1009
-    pub minimum_demerits: i64,
-    /// array[very_loose_fit..tight_fit] of pointer §1009
-    pub best_place: A<i32, 4>,
-    /// array[very_loose_fit..tight_fit] of halfword §1009
-    pub best_pl_line: A<i32, 4>,
-    /// array[1..8] of scaled §1015
-    pub disc_width: A<i64, 9>,
-    /// integer §1048
-    pub fewest_demerits: i64,
-    /// array[0..65] of 0..256 §1069
-    pub hc: A<i32, 66>,
-    /// array[0..63] of 0..256 §1069
-    pub hu: A<i32, 64>,
-    /// array [0..64] of 0..9 §1077
-    pub hyf: A<i32, 65>,
-    /// array[ASCII_code] of 0..trie_op_size §1098
-    pub op_start: A<i32, 256>,
-    /// array[ASCII_code] of trie_opcode §1120
-    pub trie_used: A<i32, 256>,
-    /// array[ASCII_code] of trie_pointer §1127
-    pub trie_min: A<i32, 256>,
-    /// integer §1157
-    pub least_page_cost: i64,
-    /// array [0..7] of scaled §1159
-    pub page_so_far: A<i64, 8>,
-    /// integer §1159
-    pub insert_penalties: i64,
-    /// array[0..17] of boolean §1522
-    pub write_open: A<bool, 18>,
-    /// array[1..pdf_max_link_level] of pdf_link_stack_record §1633
-    pub pdf_link_stack: A<PdfLinkStackRecord, 11>,
-    /// ^boolean §1660
-    pub eof_seen: A<bool, MAX_IN_OPEN_CAP>,
-    /// ^save_pointer §1773
-    pub grp_stack: A<i32, MAX_IN_OPEN_CAP>,
-    /// ^pointer §1773
-    pub if_stack: A<i32, MAX_IN_OPEN_CAP>,
-    /// array[int_val..mark_val] of pointer §1816
-    pub sa_root: A<i32, 7>,
-    /// array[0..2] of scaled §1842
-    pub fill_width: A<i32, 3>,
-    /// array[very_loose_fit..tight_fit] of scaled §1842
-    pub best_pl_short: A<i64, 4>,
-    /// array[very_loose_fit..tight_fit] of scaled §1842
-    pub best_pl_glue: A<i64, 4>,
-    /// array[copy_code..vsplit_code] of pointer §1859
-    pub disc_ptr: A<i32, 4>,
-    /// free-list head per size class
-    pub tok_free: A<i32, 256>,
+    pub xord: A<u8, 256>, // array [text_char] of ASCII_code §20
+    pub xchr: A<u8, 256>, // array [ASCII_code] of text_char §20
+    pub xprn: A<u8, 256>, // array [ASCII_code] of ASCII_code §20
+    pub dig: A<i32, 23>, // array[0..22] of 0..15 §54
+    pub trick_buf: A<i32, 256>, // array[0..ssup_error_line] of ASCII_code §54
+    pub randoms: A<i32, 55>, // array[0..54] of integer §110
+    pub two_to_the: A<i32, 31>, // array[0..30] of integer §117
+    pub spec_log: A<i32, 29>, // array[1..28] of integer §117
+    pub prim: A<Word, 2101>, // array [0..prim_size] of two_halves §275
+    pub line_stack: A<i32, MAX_IN_OPEN_CAP>, // ^integer §326
+    pub source_filename_stack: A<i32, MAX_IN_OPEN_CAP>, // ^str_number §326
+    pub full_source_filename_stack: A<i32, MAX_IN_OPEN_CAP>, // ^str_number §326
+    pub cur_mark: A<i32, 5>, // array[top_mark_code..split_bot_mark_code] of pointer §408
+    pub pstack: A<i32, 9>, // array[0..8] of pointer §414
+    pub read_open: A<i32, 17>, // array[0..16] of normal..closed §506
+    pub pdf_op_buf: A<u8, {PDF_OP_BUF_SIZE as usize + 1}>, // ^eight_bits §680
+    pub pdf_os_objnum: A<i32, {PDF_OS_MAX_OBJS as usize + 1}>, // ^integer §680
+    pub pdf_os_objoff: A<i32, {PDF_OS_MAX_OBJS as usize + 1}>, // ^integer §680
+    pub ten_pow: A<i32, 10>, // array[0..9] of integer §687
+    pub head_tab: A<i32, 11>, // array[1..head_tab_max] of integer §696
+    pub vf_stack: A<VfStackRecord, 101>, // array [vf_stack_index] of vf_stack_record §723
+    pub total_stretch: A<i64, 4>, // array[glue_ord] of scaled §818
+    pub total_shrink: A<i64, 4>, // array[glue_ord] of scaled §818
+    pub hlist_stack: A<i32, 513>, // array[0..max_hlist_stack] of pointer §821
+    pub active_width: A<i64, 9>, // array[1..8] of scaled §999
+    pub cur_active_width: A<i64, 9>, // array[1..8] of scaled §999
+    pub background: A<i64, 9>, // array[1..8] of scaled §999
+    pub break_width: A<i64, 9>, // array[1..8] of scaled §999
+    pub minimal_demerits: A<i64, 4>, // array[very_loose_fit..tight_fit] of integer §1009
+    pub minimum_demerits: i64, // integer §1009
+    pub best_place: A<i32, 4>, // array[very_loose_fit..tight_fit] of pointer §1009
+    pub best_pl_line: A<i32, 4>, // array[very_loose_fit..tight_fit] of halfword §1009
+    pub disc_width: A<i64, 9>, // array[1..8] of scaled §1015
+    pub fewest_demerits: i64, // integer §1048
+    pub hc: A<i32, 66>, // array[0..65] of 0..256 §1069
+    pub hu: A<i32, 64>, // array[0..63] of 0..256 §1069
+    pub hyf: A<i32, 65>, // array [0..64] of 0..9 §1077
+    pub op_start: A<i32, 256>, // array[ASCII_code] of 0..trie_op_size §1098
+    pub trie_used: A<i32, 256>, // array[ASCII_code] of trie_opcode §1120
+    pub trie_min: A<i32, 256>, // array[ASCII_code] of trie_pointer §1127
+    pub least_page_cost: i64, // integer §1157
+    pub page_so_far: A<i64, 8>, // array [0..7] of scaled §1159
+    pub insert_penalties: i64, // integer §1159
+    pub write_open: A<bool, 18>, // array[0..17] of boolean §1522
+    pub pdf_link_stack: A<PdfLinkStackRecord, 11>, // array[1..pdf_max_link_level] of pdf_link_stack_record §1633
+    pub eof_seen: A<bool, MAX_IN_OPEN_CAP>, // ^boolean §1660
+    pub grp_stack: A<i32, MAX_IN_OPEN_CAP>, // ^save_pointer §1773
+    pub if_stack: A<i32, MAX_IN_OPEN_CAP>, // ^pointer §1773
+    pub sa_root: A<i32, 7>, // array[int_val..mark_val] of pointer §1816
+    pub fill_width: A<i32, 3>, // array[0..2] of scaled §1842
+    pub best_pl_short: A<i64, 4>, // array[very_loose_fit..tight_fit] of scaled §1842
+    pub best_pl_glue: A<i64, 4>, // array[very_loose_fit..tight_fit] of scaled §1842
+    pub disc_ptr: A<i32, 4>, // array[copy_code..vsplit_code] of pointer §1859
+    pub tok_free: A<i32, 256>, // free-list head per size class
     // ---- per-module state, each struct in the module's own file ----
     pub v_print: crate::print::Vars,
-    pub v_strings: crate::strings::Vars,
-    pub v_errors: crate::errors::Vars,
-    pub v_arith: crate::arith::Vars,
     pub v_mem: crate::mem::Vars,
-    pub v_nodes: crate::nodes::Vars,
-    pub v_show: crate::show::Vars,
-    pub v_copy: crate::copy::Vars,
-    pub v_eqtb: crate::eqtb::Vars,
-    pub v_nest: crate::nest::Vars,
-    pub v_hash: crate::hash::Vars,
-    pub v_save: crate::save::Vars,
     pub v_toks: crate::toks::Vars,
     pub v_webmem: crate::webmem::Vars,
-    pub v_input: crate::input::Vars,
-    pub v_getnext: crate::getnext::Vars,
-    pub v_expand: crate::expand::Vars,
     pub v_macrocall: crate::macrocall::Vars,
-    pub v_scan: crate::scan::Vars,
     pub v_buildtoks: crate::buildtoks::Vars,
-    pub v_cond: crate::cond::Vars,
-    pub v_files: crate::files::Vars,
-    pub v_tfm: crate::tfm::Vars,
-    pub v_dvi: crate::dvi::Vars,
     pub v_pdfout: crate::pdfout::Vars,
     pub v_pdfobj: crate::pdfobj::Vars,
     pub v_pdffont: crate::pdffont::Vars,
     pub v_pdfship: crate::pdfship::Vars,
     pub v_pack: crate::pack::Vars,
-    pub v_mathdata: crate::mathdata::Vars,
-    pub v_mlist: crate::mlist::Vars,
-    pub v_align: crate::align::Vars,
-    pub v_linebreak: crate::linebreak::Vars,
-    pub v_hyph: crate::hyph::Vars,
-    pub v_page: crate::page::Vars,
-    pub v_control: crate::control::Vars,
-    pub v_build: crate::build::Vars,
-    pub v_mathbuild: crate::mathbuild::Vars,
-    pub v_prefixed: crate::prefixed::Vars,
     pub v_image: crate::image::Vars,
     pub v_main: crate::main::Vars,
     pub v_ext: crate::ext::Vars,
-    pub v_etex: crate::etex::Vars,
     pub v_web2c: crate::web2c::Vars,
     // ---- big arrays; each is one section of the section table ----
     pub eqtb: A<Word, EQTB_CAP>,
@@ -1375,250 +696,100 @@ pub struct Tex {
     pub arena: A<u64, ARENA_CAP>,
     pub dvi_buf: A<u8, DVI_BUF_CAP>,
     pub name_of_file: A<u8, FILE_NAME_CAP>,
-    /// ^four_quarters §575
-    pub font_check: A<FourQuarters, FONT_CAP>,
-    /// ^scaled §575
-    pub font_size: A<i32, FONT_CAP>,
-    /// ^scaled §575
-    pub font_dsize: A<i32, FONT_CAP>,
-    /// ^font_index §575
-    pub font_params: A<i32, FONT_CAP>,
-    /// ^str_number §575
-    pub font_name: A<i32, FONT_CAP>,
-    /// ^str_number §575
-    pub font_area: A<i32, FONT_CAP>,
-    /// ^eight_bits §575
-    pub font_bc: A<i32, FONT_CAP>,
-    /// ^eight_bits §575
-    pub font_ec: A<i32, FONT_CAP>,
-    /// ^pointer §575
-    pub font_glue: A<i32, FONT_CAP>,
-    /// ^boolean §575
-    pub font_used: A<bool, FONT_CAP>,
-    /// ^integer §575
-    pub hyphen_char: A<i32, FONT_CAP>,
-    /// ^integer §575
-    pub skew_char: A<i32, FONT_CAP>,
-    /// ^font_index §575
-    pub bchar_label: A<i32, FONT_CAP>,
-    /// ^nine_bits §575
-    pub font_bchar: A<i32, FONT_CAP>,
-    /// ^nine_bits §575
-    pub font_false_bchar: A<i32, FONT_CAP>,
-    /// ^integer §576
-    pub char_base: A<i32, FONT_CAP>,
-    /// ^integer §576
-    pub width_base: A<i32, FONT_CAP>,
-    /// ^integer §576
-    pub height_base: A<i32, FONT_CAP>,
-    /// ^integer §576
-    pub depth_base: A<i32, FONT_CAP>,
-    /// ^integer §576
-    pub italic_base: A<i32, FONT_CAP>,
-    /// ^integer §576
-    pub lig_kern_base: A<i32, FONT_CAP>,
-    /// ^integer §576
-    pub kern_base: A<i32, FONT_CAP>,
-    /// ^integer §576
-    pub exten_base: A<i32, FONT_CAP>,
-    /// ^integer §576
-    pub param_base: A<i32, FONT_CAP>,
-    /// ^eight_bits §704
-    pub pdf_font_type: A<i32, FONT_CAP>,
-    /// ^str_number §704
-    pub pdf_font_attr: A<i32, FONT_CAP>,
-    /// ^boolean §704
-    pub pdf_font_nobuiltin_tounicode: A<bool, FONT_CAP>,
-    /// ^char_used_array §708
-    pub pdf_char_used: A<A<u8, 32>, FONT_CAP>,
-    /// ^scaled §708
-    pub pdf_font_size: A<i32, FONT_CAP>,
-    /// ^integer §708
-    pub pdf_font_num: A<i32, FONT_CAP>,
-    /// ^fm_entry_ptr §708
-    pub pdf_font_map: A<i32, FONT_CAP>,
-    /// ^integer §710
-    pub vf_packet_base: A<i32, FONT_CAP>,
-    /// ^internal_font_number §710
-    pub vf_default_font: A<i32, FONT_CAP>,
-    /// ^internal_font_number §710
-    pub vf_local_font_num: A<i32, FONT_CAP>,
-    /// ^integer §710
-    pub vf_e_fnts: A<i32, FONT_CAP>,
-    /// ^internal_font_number §710
-    pub vf_i_fnts: A<i32, FONT_CAP>,
-    /// ^internal_font_number §821
-    pub pdf_font_blink: A<i32, FONT_CAP>,
-    /// ^internal_font_number §821
-    pub pdf_font_elink: A<i32, FONT_CAP>,
-    /// ^boolean §821
-    pub pdf_font_has_space_char: A<bool, FONT_CAP>,
-    /// ^integer §821
-    pub pdf_font_stretch: A<i32, FONT_CAP>,
-    /// ^integer §821
-    pub pdf_font_shrink: A<i32, FONT_CAP>,
-    /// ^integer §821
-    pub pdf_font_step: A<i32, FONT_CAP>,
-    /// ^integer §821
-    pub pdf_font_expand_ratio: A<i32, FONT_CAP>,
-    /// ^boolean §821
-    pub pdf_font_auto_expand: A<bool, FONT_CAP>,
-    /// ^integer §821
-    pub pdf_font_lp_base: A<i32, FONT_CAP>,
-    /// ^integer §821
-    pub pdf_font_rp_base: A<i32, FONT_CAP>,
-    /// ^integer §821
-    pub pdf_font_ef_base: A<i32, FONT_CAP>,
-    /// ^integer §821
-    pub pdf_font_kn_bs_base: A<i32, FONT_CAP>,
-    /// ^integer §821
-    pub pdf_font_st_bs_base: A<i32, FONT_CAP>,
-    /// ^integer §821
-    pub pdf_font_sh_bs_base: A<i32, FONT_CAP>,
-    /// ^integer §821
-    pub pdf_font_kn_bc_base: A<i32, FONT_CAP>,
-    /// ^integer §821
-    pub pdf_font_kn_ac_base: A<i32, FONT_CAP>,
-    /// array[int_base..eqtb_size] of quarterword §271
-    pub xeq_level: AO<i32, INT_BASE, {(EQTB_SIZE - INT_BASE) as usize + 1}>,
-    /// array[1..trie_op_size] of small_number §1098
-    pub hyf_distance: A<i32, 35112>,
-    /// array[1..trie_op_size] of small_number §1098
-    pub hyf_num: A<i32, 35112>,
-    /// array[1..trie_op_size] of trie_opcode §1098
-    pub hyf_next: A<i32, 35112>,
-    /// array[neg_trie_op_size..trie_op_size] of 0..trie_op_size §1120
-    pub trie_op_hash: AO<i32, NEG_TRIE_OP_SIZE, {(TRIE_OP_SIZE - NEG_TRIE_OP_SIZE) as usize + 1}>,
-    /// array[1..trie_op_size] of ASCII_code §1120
-    pub trie_op_lang: A<i32, 35112>,
-    /// array[1..trie_op_size] of trie_opcode §1120
-    pub trie_op_val: A<i32, 35112>,
+    pub font_check: A<FourQuarters, FONT_CAP>, // ^four_quarters §575
+    pub font_size: A<i32, FONT_CAP>, // ^scaled §575
+    pub font_dsize: A<i32, FONT_CAP>, // ^scaled §575
+    pub font_params: A<i32, FONT_CAP>, // ^font_index §575
+    pub font_name: A<i32, FONT_CAP>, // ^str_number §575
+    pub font_area: A<i32, FONT_CAP>, // ^str_number §575
+    pub font_bc: A<i32, FONT_CAP>, // ^eight_bits §575
+    pub font_ec: A<i32, FONT_CAP>, // ^eight_bits §575
+    pub font_glue: A<i32, FONT_CAP>, // ^pointer §575
+    pub font_used: A<bool, FONT_CAP>, // ^boolean §575
+    pub hyphen_char: A<i32, FONT_CAP>, // ^integer §575
+    pub skew_char: A<i32, FONT_CAP>, // ^integer §575
+    pub bchar_label: A<i32, FONT_CAP>, // ^font_index §575
+    pub font_bchar: A<i32, FONT_CAP>, // ^nine_bits §575
+    pub font_false_bchar: A<i32, FONT_CAP>, // ^nine_bits §575
+    pub char_base: A<i32, FONT_CAP>, // ^integer §576
+    pub width_base: A<i32, FONT_CAP>, // ^integer §576
+    pub height_base: A<i32, FONT_CAP>, // ^integer §576
+    pub depth_base: A<i32, FONT_CAP>, // ^integer §576
+    pub italic_base: A<i32, FONT_CAP>, // ^integer §576
+    pub lig_kern_base: A<i32, FONT_CAP>, // ^integer §576
+    pub kern_base: A<i32, FONT_CAP>, // ^integer §576
+    pub exten_base: A<i32, FONT_CAP>, // ^integer §576
+    pub param_base: A<i32, FONT_CAP>, // ^integer §576
+    pub pdf_font_type: A<i32, FONT_CAP>, // ^eight_bits §704
+    pub pdf_font_attr: A<i32, FONT_CAP>, // ^str_number §704
+    pub pdf_font_nobuiltin_tounicode: A<bool, FONT_CAP>, // ^boolean §704
+    pub pdf_char_used: A<A<u8, 32>, FONT_CAP>, // ^char_used_array §708
+    pub pdf_font_size: A<i32, FONT_CAP>, // ^scaled §708
+    pub pdf_font_num: A<i32, FONT_CAP>, // ^integer §708
+    pub pdf_font_map: A<i32, FONT_CAP>, // ^fm_entry_ptr §708
+    pub vf_packet_base: A<i32, FONT_CAP>, // ^integer §710
+    pub vf_default_font: A<i32, FONT_CAP>, // ^internal_font_number §710
+    pub vf_local_font_num: A<i32, FONT_CAP>, // ^internal_font_number §710
+    pub vf_e_fnts: A<i32, FONT_CAP>, // ^integer §710
+    pub vf_i_fnts: A<i32, FONT_CAP>, // ^internal_font_number §710
+    pub pdf_font_blink: A<i32, FONT_CAP>, // ^internal_font_number §821
+    pub pdf_font_elink: A<i32, FONT_CAP>, // ^internal_font_number §821
+    pub pdf_font_has_space_char: A<bool, FONT_CAP>, // ^boolean §821
+    pub pdf_font_stretch: A<i32, FONT_CAP>, // ^integer §821
+    pub pdf_font_shrink: A<i32, FONT_CAP>, // ^integer §821
+    pub pdf_font_step: A<i32, FONT_CAP>, // ^integer §821
+    pub pdf_font_expand_ratio: A<i32, FONT_CAP>, // ^integer §821
+    pub pdf_font_auto_expand: A<bool, FONT_CAP>, // ^boolean §821
+    pub pdf_font_lp_base: A<i32, FONT_CAP>, // ^integer §821
+    pub pdf_font_rp_base: A<i32, FONT_CAP>, // ^integer §821
+    pub pdf_font_ef_base: A<i32, FONT_CAP>, // ^integer §821
+    pub pdf_font_kn_bs_base: A<i32, FONT_CAP>, // ^integer §821
+    pub pdf_font_st_bs_base: A<i32, FONT_CAP>, // ^integer §821
+    pub pdf_font_sh_bs_base: A<i32, FONT_CAP>, // ^integer §821
+    pub pdf_font_kn_bc_base: A<i32, FONT_CAP>, // ^integer §821
+    pub pdf_font_kn_ac_base: A<i32, FONT_CAP>, // ^integer §821
+    pub xeq_level: AO<i32, INT_BASE, {(EQTB_SIZE - INT_BASE) as usize + 1}>, // array[int_base..eqtb_size] of quarterword §271
+    pub hyf_distance: A<i32, 35112>, // array[1..trie_op_size] of small_number §1098
+    pub hyf_num: A<i32, 35112>, // array[1..trie_op_size] of small_number §1098
+    pub hyf_next: A<i32, 35112>, // array[1..trie_op_size] of trie_opcode §1098
+    pub trie_op_hash: AO<i32, NEG_TRIE_OP_SIZE, {(TRIE_OP_SIZE - NEG_TRIE_OP_SIZE) as usize + 1}>, // array[neg_trie_op_size..trie_op_size] of 0..trie_op_size §1120
+    pub trie_op_lang: A<i32, 35112>, // array[1..trie_op_size] of ASCII_code §1120
+    pub trie_op_val: A<i32, 35112>, // array[1..trie_op_size] of trie_opcode §1120
     /// The entries of `case_memo.rs`, and the node operations of each: `case_memo::Vars` has how much of them is in use.  Last, so that
-    /// nothing else lies where it did not before them.
-    pub cm_arena: A<i32, CM_ARENA_CAP>,
+    pub cm_arena: A<i32, CM_ARENA_CAP>, // nothing else lies where it did not before them.
     pub cm_ops: A<u8, CM_OPS_CAP>,
     // ---- not POD; never snapshotted; last ----
     pub host: Host,
+    // ---- transient non-POD caches after `host`; zero-valid, never snapshotted ----
+    /// L1-resident bitset: bit `cs` is 1 iff `eq_type(cs) == IF_TEST || eq_type(cs) == FI_OR_ELSE || eq_type(cs) >= OUTER_CALL`.
+    pub cs_if_or_outer_bits: A<u64, EQTB_BITSET_WORDS>,
+    /// High-water word count written in `cs_if_or_outer_bits`, for clearing on rebuild after restore.
+    pub cs_bits_words: i32,
+    /// Counts `capture_skip` calls since last reset so small/warm runs never pay the rebuild scan.
+    pub cs_skip_calls: u32,
+    /// True once `cs_if_or_outer_bits` reflects `eqtb`.
+    pub cs_bits_valid: bool,
 }
 
 const _: () = {
     fn _pod<T: Pod>() {}
     fn _check() {
-        _pod::<i32>();
-        _pod::<bool>();
-        _pod::<ListStateRecord>();
-        _pod::<InStateRecord>();
-        _pod::<FourQuarters>();
-        _pod::<i64>();
-        _pod::<Word>();
-        _pod::<f64>();
-        _pod::<A<u8, 256>>();
-        _pod::<A<i32, 23>>();
-        _pod::<A<i32, 256>>();
-        _pod::<A<i32, 55>>();
-        _pod::<A<i32, 31>>();
-        _pod::<A<i32, 29>>();
-        _pod::<A<bool, 10>>();
-        _pod::<A<Word, 2101>>();
-        _pod::<A<i32, MAX_IN_OPEN_CAP>>();
-        _pod::<A<i32, 5>>();
-        _pod::<A<i32, 9>>();
-        _pod::<A<i32, 17>>();
-        _pod::<A<u8, {PDF_OP_BUF_SIZE as usize + 1}>>();
-        _pod::<A<i32, {PDF_OS_MAX_OBJS as usize + 1}>>();
-        _pod::<A<i32, 10>>();
-        _pod::<A<i32, 11>>();
-        _pod::<A<VfStackRecord, 101>>();
-        _pod::<A<i64, 4>>();
-        _pod::<A<i32, 513>>();
-        _pod::<A<i64, 9>>();
-        _pod::<A<i32, 4>>();
-        _pod::<A<i32, 66>>();
-        _pod::<A<i32, 64>>();
-        _pod::<A<i32, 65>>();
-        _pod::<A<i64, 8>>();
-        _pod::<A<bool, 18>>();
-        _pod::<A<PdfLinkStackRecord, 11>>();
-        _pod::<A<bool, MAX_IN_OPEN_CAP>>();
-        _pod::<A<i32, 7>>();
-        _pod::<A<i32, 3>>();
-        _pod::<A<FourQuarters, FONT_CAP>>();
-        _pod::<A<i32, FONT_CAP>>();
-        _pod::<A<bool, FONT_CAP>>();
-        _pod::<A<A<u8, 32>, FONT_CAP>>();
-        _pod::<AO<i32, INT_BASE, {(EQTB_SIZE - INT_BASE) as usize + 1}>>();
-        _pod::<A<i32, 35112>>();
-        _pod::<AO<i32, NEG_TRIE_OP_SIZE, {(TRIE_OP_SIZE - NEG_TRIE_OP_SIZE) as usize + 1}>>();
-        _pod::<A<Word, EQTB_CAP>>();
-        _pod::<A<i32, TOKS_CAP>>();
-        _pod::<A<i32, EQTB_CAP>>();
-        _pod::<A<u64, HASH_TAB_CAP>>();
-        _pod::<A<Word, MEM_CAP>>();
-        _pod::<A<i32, TB_CAP>>();
-        _pod::<A<i32, TX_CAP>>();
-        _pod::<A<u8, POOL_CAP>>();
-        _pod::<A<i32, STR_CAP>>();
-        _pod::<A<u8, BUF_CAP>>();
-        _pod::<A<ListStateRecord, NEST_CAP>>();
-        _pod::<A<Word, SAVE_CAP>>();
-        _pod::<A<InStateRecord, STACK_CAP>>();
-        _pod::<A<i32, PARAM_CAP>>();
-        _pod::<A<Word, FONT_MEM_CAP>>();
-        _pod::<A<i32, TRIE_CAP>>();
-        _pod::<A<u16, TRIE_CAP>>();
-        _pod::<A<u8, TRIE_CAP>>();
-        _pod::<A<bool, TRIE_CAP>>();
-        _pod::<A<i32, HYPH_CAP>>();
-        _pod::<A<i32, PDF_MEM_CAP>>();
-        _pod::<A<u8, PDF_OS_BUF_CAP>>();
-        _pod::<A<ObjEntry, OBJ_TAB_CAP>>();
-        _pod::<A<DestNameEntry, DEST_NAMES_CAP>>();
-        _pod::<A<u64, ARENA_CAP>>();
-        _pod::<A<u8, DVI_BUF_CAP>>();
-        _pod::<A<u8, FILE_NAME_CAP>>();
-        _pod::<crate::print::Vars>();
-        _pod::<crate::strings::Vars>();
-        _pod::<crate::errors::Vars>();
-        _pod::<crate::arith::Vars>();
-        _pod::<crate::mem::Vars>();
-        _pod::<crate::nodes::Vars>();
-        _pod::<crate::show::Vars>();
-        _pod::<crate::copy::Vars>();
-        _pod::<crate::eqtb::Vars>();
-        _pod::<crate::nest::Vars>();
-        _pod::<crate::hash::Vars>();
-        _pod::<crate::save::Vars>();
-        _pod::<crate::toks::Vars>();
-        _pod::<crate::input::Vars>();
-        _pod::<crate::getnext::Vars>();
-        _pod::<crate::expand::Vars>();
-        _pod::<crate::macrocall::Vars>();
-        _pod::<crate::scan::Vars>();
-        _pod::<crate::buildtoks::Vars>();
-        _pod::<crate::cond::Vars>();
-        _pod::<crate::files::Vars>();
-        _pod::<crate::tfm::Vars>();
-        _pod::<crate::dvi::Vars>();
-        _pod::<crate::pdfout::Vars>();
-        _pod::<crate::pdfobj::Vars>();
-        _pod::<crate::pdffont::Vars>();
-        _pod::<crate::pdfship::Vars>();
-        _pod::<crate::pack::Vars>();
-        _pod::<crate::mathdata::Vars>();
-        _pod::<crate::mlist::Vars>();
-        _pod::<crate::align::Vars>();
-        _pod::<crate::linebreak::Vars>();
-        _pod::<crate::hyph::Vars>();
-        _pod::<crate::page::Vars>();
-        _pod::<crate::control::Vars>();
-        _pod::<crate::build::Vars>();
-        _pod::<crate::mathbuild::Vars>();
-        _pod::<crate::prefixed::Vars>();
-        _pod::<crate::image::Vars>();
-        _pod::<crate::main::Vars>();
-        _pod::<crate::ext::Vars>();
-        _pod::<crate::etex::Vars>();
-        _pod::<crate::web2c::Vars>();
+        macro_rules! check { ($($t:ty),* $(,)?) => { $(_pod::<$t>();)* }; }
+        check!(
+            i32, bool, ListStateRecord, InStateRecord, FourQuarters, i64, Word, f64, A<u8, 256>, A<i32, 23>, A<i32, 256>, A<i32, 55>,
+            A<i32, 31>, A<i32, 29>, A<Word, 2101>, A<i32, MAX_IN_OPEN_CAP>, A<i32, 5>, A<i32, 9>, A<i32, 17>, A<u8, {PDF_OP_BUF_SIZE as usize + 1}>,
+            A<i32, {PDF_OS_MAX_OBJS as usize + 1}>, A<i32, 10>, A<i32, 11>, A<VfStackRecord, 101>, A<i64, 4>, A<i32, 513>, A<i64, 9>,
+            A<i32, 4>, A<i32, 66>, A<i32, 64>, A<i32, 65>, A<i64, 8>, A<bool, 18>, A<PdfLinkStackRecord, 11>, A<bool, MAX_IN_OPEN_CAP>,
+            A<i32, 7>, A<i32, 3>, A<FourQuarters, FONT_CAP>, A<i32, FONT_CAP>, A<bool, FONT_CAP>, A<A<u8, 32>, FONT_CAP>, AO<i32, INT_BASE, {(EQTB_SIZE - INT_BASE) as usize + 1}>,
+            A<i32, 35112>, AO<i32, NEG_TRIE_OP_SIZE, {(TRIE_OP_SIZE - NEG_TRIE_OP_SIZE) as usize + 1}>, A<Word, EQTB_CAP>, A<i32, TOKS_CAP>,
+            A<i32, EQTB_CAP>, A<u64, HASH_TAB_CAP>, A<Word, MEM_CAP>, A<i32, TB_CAP>, A<i32, TX_CAP>, A<u8, POOL_CAP>, A<i32, STR_CAP>,
+            A<u8, BUF_CAP>, A<ListStateRecord, NEST_CAP>, A<Word, SAVE_CAP>, A<InStateRecord, STACK_CAP>, A<i32, PARAM_CAP>,
+            A<Word, FONT_MEM_CAP>, A<i32, TRIE_CAP>, A<u16, TRIE_CAP>, A<u8, TRIE_CAP>, A<bool, TRIE_CAP>, A<i32, HYPH_CAP>,
+            A<i32, PDF_MEM_CAP>, A<u8, PDF_OS_BUF_CAP>, A<ObjEntry, OBJ_TAB_CAP>, A<DestNameEntry, DEST_NAMES_CAP>, A<u64, ARENA_CAP>,
+            A<u8, DVI_BUF_CAP>, A<u8, FILE_NAME_CAP>, crate::print::Vars, crate::mem::Vars, crate::toks::Vars, crate::webmem::Vars,
+            crate::macrocall::Vars, crate::buildtoks::Vars, crate::pdfout::Vars, crate::pdfobj::Vars, crate::pdffont::Vars,
+            crate::pdfship::Vars, crate::pack::Vars, crate::image::Vars, crate::main::Vars, crate::ext::Vars, crate::web2c::Vars,
+        );
     }
 };
 
@@ -1637,108 +808,99 @@ pub struct PodSection {
     pub in_format: bool,
 }
 
+macro_rules! sec {
+    ($name:expr, $field:ident : $ty:ty [$cap:expr], $live:expr, $fmt:expr) => {
+        PodSection { name: $name, offset: core::mem::offset_of!(Tex, $field), elem_size: core::mem::size_of::<$ty>(), cap: $cap, live: $live, in_format: $fmt }
+    };
+    ($field:ident : $ty:ty [$cap:expr], $live:expr, $fmt:expr) => {
+        sec!(stringify!($field), $field : $ty [$cap], $live, $fmt)
+    };
+}
+
+macro_rules! pod_sections {
+    (
+        before: [$($before:expr),* $(,)?],
+        fonts: [$($f:ident : $ty:ty = $fmt:expr),* $(,)?],
+        after: [$($after:expr),* $(,)?],
+    ) => {
+        &[
+            $($before,)*
+            $(sec!($f : $ty [FONT_CAP], |t| (0, t.font_ptr as usize + 1), $fmt),)*
+            $($after,)*
+        ]
+    };
+}
+
+const XEQ_LEVEL_CAP: usize = (EQTB_SIZE - INT_BASE) as usize + 1;
+const TRIE_OP_HASH_CAP: usize = (TRIE_OP_SIZE - NEG_TRIE_OP_SIZE) as usize + 1;
+
 /// Every POD range of `Tex`.  The first entry is the prefix of scalars, small arrays and module
-/// `Vars`; the others are arrays with live-range functions.  A test checks that they are disjoint
-/// and cover the image up to `host`.
-pub const POD_SECTIONS: &[PodSection] = &[
-    PodSection { name: "prefix", offset: 0, elem_size: 1, cap: core::mem::offset_of!(Tex, eqtb), live: |_| (0, core::mem::offset_of!(Tex, eqtb)), in_format: false },
-    PodSection { name: "eqtb", offset: core::mem::offset_of!(Tex, eqtb), elem_size: core::mem::size_of::<Word>(), cap: core::mem::size_of::<A<Word, EQTB_CAP>>() / core::mem::size_of::<Word>(), live: |t| (1, (EQTB_SIZE + 1 + t.hash_high) as usize), in_format: true },
-    PodSection { name: "toks", offset: core::mem::offset_of!(Tex, toks), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, TOKS_CAP>>() / core::mem::size_of::<i32>(), live: |t| (NULL_LIST as usize, (t.toks_top as usize).max(NULL_LIST as usize)), in_format: true },
-    PodSection { name: "hash", offset: core::mem::offset_of!(Tex, hash), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, EQTB_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, (EQTB_SIZE + 1 + t.hash_high) as usize), in_format: true },
-    PodSection { name: "hash_tab", offset: core::mem::offset_of!(Tex, hash_tab), elem_size: core::mem::size_of::<u64>(), cap: core::mem::size_of::<A<u64, HASH_TAB_CAP>>() / core::mem::size_of::<u64>(), live: |t| (0, t.hash_tab_size as usize), in_format: true },
-    PodSection { name: "mem_lo", offset: core::mem::offset_of!(Tex, mem), elem_size: core::mem::size_of::<Word>(), cap: core::mem::size_of::<A<Word, MEM_CAP>>() / core::mem::size_of::<Word>(), live: |t| (0, t.lo_mem_max as usize + 2), in_format: true },
-    PodSection { name: "mem_hi", offset: core::mem::offset_of!(Tex, mem), elem_size: core::mem::size_of::<Word>(), cap: core::mem::size_of::<A<Word, MEM_CAP>>() / core::mem::size_of::<Word>(), live: |t| (t.hi_mem_min as usize, MEM_CAP), in_format: true },
-    PodSection { name: "tb", offset: core::mem::offset_of!(Tex, tb), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, TB_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.tb_ptr as usize), in_format: false },
-    PodSection { name: "tx", offset: core::mem::offset_of!(Tex, tx), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, TX_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.tx_ptr as usize), in_format: false },
-    PodSection { name: "str_pool", offset: core::mem::offset_of!(Tex, str_pool), elem_size: core::mem::size_of::<u8>(), cap: core::mem::size_of::<A<u8, POOL_CAP>>() / core::mem::size_of::<u8>(), live: |t| (0, t.pool_ptr as usize), in_format: true },
-    PodSection { name: "str_start", offset: core::mem::offset_of!(Tex, str_start), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, STR_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.str_ptr as usize + 1), in_format: true },
-    PodSection { name: "buffer", offset: core::mem::offset_of!(Tex, buffer), elem_size: core::mem::size_of::<u8>(), cap: core::mem::size_of::<A<u8, BUF_CAP>>() / core::mem::size_of::<u8>(), live: |t| (0, t.first.max(t.last) as usize + 1), in_format: false },
-    PodSection { name: "nest", offset: core::mem::offset_of!(Tex, nest), elem_size: core::mem::size_of::<ListStateRecord>(), cap: core::mem::size_of::<A<ListStateRecord, NEST_CAP>>() / core::mem::size_of::<ListStateRecord>(), live: |t| (0, t.nest_ptr as usize + 1), in_format: false },
-    PodSection { name: "save_stack", offset: core::mem::offset_of!(Tex, save_stack), elem_size: core::mem::size_of::<Word>(), cap: core::mem::size_of::<A<Word, SAVE_CAP>>() / core::mem::size_of::<Word>(), live: |t| (0, t.save_ptr as usize + 8), in_format: false },
-    PodSection { name: "input_stack", offset: core::mem::offset_of!(Tex, input_stack), elem_size: core::mem::size_of::<InStateRecord>(), cap: core::mem::size_of::<A<InStateRecord, STACK_CAP>>() / core::mem::size_of::<InStateRecord>(), live: |t| (0, t.input_ptr as usize + 1), in_format: false },
-    PodSection { name: "param_stack", offset: core::mem::offset_of!(Tex, param_stack), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, PARAM_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.param_ptr as usize + 1), in_format: false },
-    PodSection { name: "font_info", offset: core::mem::offset_of!(Tex, font_info), elem_size: core::mem::size_of::<Word>(), cap: core::mem::size_of::<A<Word, FONT_MEM_CAP>>() / core::mem::size_of::<Word>(), live: |t| (0, t.fmem_ptr as usize + 1), in_format: true },
-    PodSection { name: "trie_trl", offset: core::mem::offset_of!(Tex, trie_trl), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, TRIE_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.trie_max as usize + 1), in_format: true },
-    PodSection { name: "trie_tro", offset: core::mem::offset_of!(Tex, trie_tro), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, TRIE_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.trie_max as usize + 1), in_format: true },
-    PodSection { name: "trie_trc", offset: core::mem::offset_of!(Tex, trie_trc), elem_size: core::mem::size_of::<u16>(), cap: core::mem::size_of::<A<u16, TRIE_CAP>>() / core::mem::size_of::<u16>(), live: |t| (0, t.trie_max as usize + 1), in_format: true },
-    PodSection { name: "trie_c", offset: core::mem::offset_of!(Tex, trie_c), elem_size: core::mem::size_of::<u8>(), cap: core::mem::size_of::<A<u8, TRIE_CAP>>() / core::mem::size_of::<u8>(), live: |_| (0, 0), in_format: false },
-    PodSection { name: "trie_o", offset: core::mem::offset_of!(Tex, trie_o), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, TRIE_CAP>>() / core::mem::size_of::<i32>(), live: |_| (0, 0), in_format: false },
-    PodSection { name: "trie_l", offset: core::mem::offset_of!(Tex, trie_l), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, TRIE_CAP>>() / core::mem::size_of::<i32>(), live: |_| (0, 0), in_format: false },
-    PodSection { name: "trie_r", offset: core::mem::offset_of!(Tex, trie_r), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, TRIE_CAP>>() / core::mem::size_of::<i32>(), live: |_| (0, 0), in_format: false },
-    PodSection { name: "trie_hash", offset: core::mem::offset_of!(Tex, trie_hash), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, TRIE_CAP>>() / core::mem::size_of::<i32>(), live: |_| (0, 0), in_format: false },
-    PodSection { name: "trie_taken", offset: core::mem::offset_of!(Tex, trie_taken), elem_size: core::mem::size_of::<bool>(), cap: core::mem::size_of::<A<bool, TRIE_CAP>>() / core::mem::size_of::<bool>(), live: |_| (0, 0), in_format: false },
-    PodSection { name: "hyph_word", offset: core::mem::offset_of!(Tex, hyph_word), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, HYPH_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.hyph_size as usize + 1), in_format: true },
-    PodSection { name: "hyph_list", offset: core::mem::offset_of!(Tex, hyph_list), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, HYPH_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.hyph_size as usize + 1), in_format: true },
-    PodSection { name: "hyph_link", offset: core::mem::offset_of!(Tex, hyph_link), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, HYPH_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.hyph_size as usize + 1), in_format: true },
-    PodSection { name: "pdf_mem", offset: core::mem::offset_of!(Tex, pdf_mem), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, PDF_MEM_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.pdf_mem_ptr as usize + 1), in_format: true },
-    PodSection { name: "pdf_os_buf", offset: core::mem::offset_of!(Tex, pdf_os_buf), elem_size: core::mem::size_of::<u8>(), cap: core::mem::size_of::<A<u8, PDF_OS_BUF_CAP>>() / core::mem::size_of::<u8>(), live: |t| (0, (if t.pdf_os_mode { t.pdf_ptr } else { t.pdf_os_ptr }) as usize + 1), in_format: false },
-    PodSection { name: "obj_tab", offset: core::mem::offset_of!(Tex, obj_tab), elem_size: core::mem::size_of::<ObjEntry>(), cap: core::mem::size_of::<A<ObjEntry, OBJ_TAB_CAP>>() / core::mem::size_of::<ObjEntry>(), live: |t| (0, t.sys_obj_ptr as usize + 1), in_format: true },
-    PodSection { name: "dest_names", offset: core::mem::offset_of!(Tex, dest_names), elem_size: core::mem::size_of::<DestNameEntry>(), cap: core::mem::size_of::<A<DestNameEntry, DEST_NAMES_CAP>>() / core::mem::size_of::<DestNameEntry>(), live: |t| (0, t.pdf_dest_names_ptr as usize + 1), in_format: false },
-    PodSection { name: "arena", offset: core::mem::offset_of!(Tex, arena), elem_size: core::mem::size_of::<u64>(), cap: core::mem::size_of::<A<u64, ARENA_CAP>>() / core::mem::size_of::<u64>(), live: |t| (0, t.arena_top as usize), in_format: true },
-    PodSection { name: "dvi_buf", offset: core::mem::offset_of!(Tex, dvi_buf), elem_size: core::mem::size_of::<u8>(), cap: core::mem::size_of::<A<u8, DVI_BUF_CAP>>() / core::mem::size_of::<u8>(), live: |t| (0, t.dvi_ptr as usize + 1), in_format: false },
-    PodSection { name: "name_of_file", offset: core::mem::offset_of!(Tex, name_of_file), elem_size: core::mem::size_of::<u8>(), cap: core::mem::size_of::<A<u8, FILE_NAME_CAP>>() / core::mem::size_of::<u8>(), live: |t| (0, t.name_length as usize + 2), in_format: false },
-    PodSection { name: "font_check", offset: core::mem::offset_of!(Tex, font_check), elem_size: core::mem::size_of::<FourQuarters>(), cap: core::mem::size_of::<A<FourQuarters, FONT_CAP>>() / core::mem::size_of::<FourQuarters>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "font_size", offset: core::mem::offset_of!(Tex, font_size), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "font_dsize", offset: core::mem::offset_of!(Tex, font_dsize), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "font_params", offset: core::mem::offset_of!(Tex, font_params), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "font_name", offset: core::mem::offset_of!(Tex, font_name), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "font_area", offset: core::mem::offset_of!(Tex, font_area), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "font_bc", offset: core::mem::offset_of!(Tex, font_bc), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "font_ec", offset: core::mem::offset_of!(Tex, font_ec), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "font_glue", offset: core::mem::offset_of!(Tex, font_glue), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "font_used", offset: core::mem::offset_of!(Tex, font_used), elem_size: core::mem::size_of::<bool>(), cap: core::mem::size_of::<A<bool, FONT_CAP>>() / core::mem::size_of::<bool>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "hyphen_char", offset: core::mem::offset_of!(Tex, hyphen_char), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "skew_char", offset: core::mem::offset_of!(Tex, skew_char), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "bchar_label", offset: core::mem::offset_of!(Tex, bchar_label), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "font_bchar", offset: core::mem::offset_of!(Tex, font_bchar), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "font_false_bchar", offset: core::mem::offset_of!(Tex, font_false_bchar), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "char_base", offset: core::mem::offset_of!(Tex, char_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "width_base", offset: core::mem::offset_of!(Tex, width_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "height_base", offset: core::mem::offset_of!(Tex, height_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "depth_base", offset: core::mem::offset_of!(Tex, depth_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "italic_base", offset: core::mem::offset_of!(Tex, italic_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "lig_kern_base", offset: core::mem::offset_of!(Tex, lig_kern_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "kern_base", offset: core::mem::offset_of!(Tex, kern_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "exten_base", offset: core::mem::offset_of!(Tex, exten_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "param_base", offset: core::mem::offset_of!(Tex, param_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: true },
-    PodSection { name: "pdf_font_type", offset: core::mem::offset_of!(Tex, pdf_font_type), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_attr", offset: core::mem::offset_of!(Tex, pdf_font_attr), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_nobuiltin_tounicode", offset: core::mem::offset_of!(Tex, pdf_font_nobuiltin_tounicode), elem_size: core::mem::size_of::<bool>(), cap: core::mem::size_of::<A<bool, FONT_CAP>>() / core::mem::size_of::<bool>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_char_used", offset: core::mem::offset_of!(Tex, pdf_char_used), elem_size: core::mem::size_of::<A<u8, 32>>(), cap: core::mem::size_of::<A<A<u8, 32>, FONT_CAP>>() / core::mem::size_of::<A<u8, 32>>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_size", offset: core::mem::offset_of!(Tex, pdf_font_size), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_num", offset: core::mem::offset_of!(Tex, pdf_font_num), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_map", offset: core::mem::offset_of!(Tex, pdf_font_map), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "vf_packet_base", offset: core::mem::offset_of!(Tex, vf_packet_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "vf_default_font", offset: core::mem::offset_of!(Tex, vf_default_font), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "vf_local_font_num", offset: core::mem::offset_of!(Tex, vf_local_font_num), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "vf_e_fnts", offset: core::mem::offset_of!(Tex, vf_e_fnts), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "vf_i_fnts", offset: core::mem::offset_of!(Tex, vf_i_fnts), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_blink", offset: core::mem::offset_of!(Tex, pdf_font_blink), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_elink", offset: core::mem::offset_of!(Tex, pdf_font_elink), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_has_space_char", offset: core::mem::offset_of!(Tex, pdf_font_has_space_char), elem_size: core::mem::size_of::<bool>(), cap: core::mem::size_of::<A<bool, FONT_CAP>>() / core::mem::size_of::<bool>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_stretch", offset: core::mem::offset_of!(Tex, pdf_font_stretch), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_shrink", offset: core::mem::offset_of!(Tex, pdf_font_shrink), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_step", offset: core::mem::offset_of!(Tex, pdf_font_step), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_expand_ratio", offset: core::mem::offset_of!(Tex, pdf_font_expand_ratio), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_auto_expand", offset: core::mem::offset_of!(Tex, pdf_font_auto_expand), elem_size: core::mem::size_of::<bool>(), cap: core::mem::size_of::<A<bool, FONT_CAP>>() / core::mem::size_of::<bool>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_lp_base", offset: core::mem::offset_of!(Tex, pdf_font_lp_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_rp_base", offset: core::mem::offset_of!(Tex, pdf_font_rp_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_ef_base", offset: core::mem::offset_of!(Tex, pdf_font_ef_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_kn_bs_base", offset: core::mem::offset_of!(Tex, pdf_font_kn_bs_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_st_bs_base", offset: core::mem::offset_of!(Tex, pdf_font_st_bs_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_sh_bs_base", offset: core::mem::offset_of!(Tex, pdf_font_sh_bs_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_kn_bc_base", offset: core::mem::offset_of!(Tex, pdf_font_kn_bc_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "pdf_font_kn_ac_base", offset: core::mem::offset_of!(Tex, pdf_font_kn_ac_base), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, FONT_CAP>>() / core::mem::size_of::<i32>(), live: |t| (0, t.font_ptr as usize + 1), in_format: false },
-    PodSection { name: "xeq_level", offset: core::mem::offset_of!(Tex, xeq_level), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<AO<i32, INT_BASE, {(EQTB_SIZE - INT_BASE) as usize + 1}>>() / core::mem::size_of::<i32>(), live: |_| (0, core::mem::size_of::<AO<i32, INT_BASE, {(EQTB_SIZE - INT_BASE) as usize + 1}>>() / core::mem::size_of::<i32>()), in_format: false },
-    PodSection { name: "hyf_distance", offset: core::mem::offset_of!(Tex, hyf_distance), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, 35112>>() / core::mem::size_of::<i32>(), live: |t| (0, t.trie_op_ptr as usize + 1), in_format: true },
-    PodSection { name: "hyf_num", offset: core::mem::offset_of!(Tex, hyf_num), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, 35112>>() / core::mem::size_of::<i32>(), live: |t| (0, t.trie_op_ptr as usize + 1), in_format: true },
-    PodSection { name: "hyf_next", offset: core::mem::offset_of!(Tex, hyf_next), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, 35112>>() / core::mem::size_of::<i32>(), live: |t| (0, t.trie_op_ptr as usize + 1), in_format: true },
-    PodSection { name: "trie_op_hash", offset: core::mem::offset_of!(Tex, trie_op_hash), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<AO<i32, NEG_TRIE_OP_SIZE, {(TRIE_OP_SIZE - NEG_TRIE_OP_SIZE) as usize + 1}>>() / core::mem::size_of::<i32>(), live: |_| (0, core::mem::size_of::<AO<i32, NEG_TRIE_OP_SIZE, {(TRIE_OP_SIZE - NEG_TRIE_OP_SIZE) as usize + 1}>>() / core::mem::size_of::<i32>()), in_format: false },
-    PodSection { name: "trie_op_lang", offset: core::mem::offset_of!(Tex, trie_op_lang), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, 35112>>() / core::mem::size_of::<i32>(), live: |_| (0, core::mem::size_of::<A<i32, 35112>>() / core::mem::size_of::<i32>()), in_format: false },
-    PodSection { name: "trie_op_val", offset: core::mem::offset_of!(Tex, trie_op_val), elem_size: core::mem::size_of::<i32>(), cap: core::mem::size_of::<A<i32, 35112>>() / core::mem::size_of::<i32>(), live: |_| (0, core::mem::size_of::<A<i32, 35112>>() / core::mem::size_of::<i32>()), in_format: false },
-    PodSection { name: "cm_arena", offset: core::mem::offset_of!(Tex, cm_arena), elem_size: core::mem::size_of::<i32>(), cap: CM_ARENA_CAP, live: |t| (0, t.v_image.cm.top as usize), in_format: false },
-    PodSection { name: "cm_ops", offset: core::mem::offset_of!(Tex, cm_ops), elem_size: core::mem::size_of::<u8>(), cap: CM_OPS_CAP, live: |t| (0, t.v_image.cm.ops_top as usize), in_format: false },
-];
+/// `Vars`; the others are arrays with live-range functions.
+pub const POD_SECTIONS: &[PodSection] = pod_sections! {
+    before: [
+        PodSection { name: "prefix", offset: 0, elem_size: 1, cap: core::mem::offset_of!(Tex, eqtb), live: |_| (0, core::mem::offset_of!(Tex, eqtb)), in_format: false },
+        sec!(eqtb: Word[EQTB_CAP], |t| (1, (EQTB_SIZE + 1 + t.hash_high) as usize), true),
+        sec!(toks: i32[TOKS_CAP], |t| (NULL_LIST as usize, (t.toks_top as usize).max(NULL_LIST as usize)), true),
+        sec!(hash: i32[EQTB_CAP], |t| (0, (EQTB_SIZE + 1 + t.hash_high) as usize), true),
+        sec!(hash_tab: u64[HASH_TAB_CAP], |t| (0, t.hash_tab_size as usize), true),
+        sec!("mem_lo", mem: Word[MEM_CAP], |t| (0, t.lo_mem_max as usize + 2), true),
+        sec!("mem_hi", mem: Word[MEM_CAP], |t| (t.hi_mem_min as usize, MEM_CAP), true),
+        sec!(tb: i32[TB_CAP], |t| (0, t.tb_ptr as usize), false),
+        sec!(tx: i32[TX_CAP], |t| (0, t.tx_ptr as usize), false),
+        sec!(str_pool: u8[POOL_CAP], |t| (0, t.pool_ptr as usize), true),
+        sec!(str_start: i32[STR_CAP], |t| (0, t.str_ptr as usize + 1), true),
+        sec!(buffer: u8[BUF_CAP], |t| (0, t.first.max(t.last) as usize + 1), false),
+        sec!(nest: ListStateRecord[NEST_CAP], |t| (0, t.nest_ptr as usize + 1), false),
+        sec!(save_stack: Word[SAVE_CAP], |t| (0, t.save_ptr as usize + 8), false),
+        sec!(input_stack: InStateRecord[STACK_CAP], |t| (0, t.input_ptr as usize + 1), false),
+        sec!(param_stack: i32[PARAM_CAP], |t| (0, t.param_ptr as usize + 1), false),
+        sec!(font_info: Word[FONT_MEM_CAP], |t| (0, t.fmem_ptr as usize + 1), true),
+        sec!(trie_trl: i32[TRIE_CAP], |t| (0, t.trie_max as usize + 1), true),
+        sec!(trie_tro: i32[TRIE_CAP], |t| (0, t.trie_max as usize + 1), true),
+        sec!(trie_trc: u16[TRIE_CAP], |t| (0, t.trie_max as usize + 1), true),
+        sec!(trie_c: u8[TRIE_CAP], |_| (0, 0), false),
+        sec!(trie_o: i32[TRIE_CAP], |_| (0, 0), false),
+        sec!(trie_l: i32[TRIE_CAP], |_| (0, 0), false),
+        sec!(trie_r: i32[TRIE_CAP], |_| (0, 0), false),
+        sec!(trie_hash: i32[TRIE_CAP], |_| (0, 0), false),
+        sec!(trie_taken: bool[TRIE_CAP], |_| (0, 0), false),
+        sec!(hyph_word: i32[HYPH_CAP], |t| (0, t.hyph_size as usize + 1), true),
+        sec!(hyph_list: i32[HYPH_CAP], |t| (0, t.hyph_size as usize + 1), true),
+        sec!(hyph_link: i32[HYPH_CAP], |t| (0, t.hyph_size as usize + 1), true),
+        sec!(pdf_mem: i32[PDF_MEM_CAP], |t| (0, t.pdf_mem_ptr as usize + 1), true),
+        sec!(pdf_os_buf: u8[PDF_OS_BUF_CAP], |t| (0, (if t.pdf_os_mode { t.pdf_ptr } else { t.pdf_os_ptr }) as usize + 1), false),
+        sec!(obj_tab: ObjEntry[OBJ_TAB_CAP], |t| (0, t.sys_obj_ptr as usize + 1), true),
+        sec!(dest_names: DestNameEntry[DEST_NAMES_CAP], |t| (0, t.pdf_dest_names_ptr as usize + 1), false),
+        sec!(arena: u64[ARENA_CAP], |t| (0, t.arena_top as usize), true),
+        sec!(dvi_buf: u8[DVI_BUF_CAP], |t| (0, t.dvi_ptr as usize + 1), false),
+        sec!(name_of_file: u8[FILE_NAME_CAP], |t| (0, t.name_length as usize + 2), false),
+    ],
+    fonts: [
+        font_check: FourQuarters = true, font_size: i32 = true, font_dsize: i32 = true, font_params: i32 = true, font_name: i32 = true,
+        font_area: i32 = true, font_bc: i32 = true, font_ec: i32 = true, font_glue: i32 = true, font_used: bool = false,
+        hyphen_char: i32 = true, skew_char: i32 = true, bchar_label: i32 = true, font_bchar: i32 = true, font_false_bchar: i32 = true,
+        char_base: i32 = true, width_base: i32 = true, height_base: i32 = true, depth_base: i32 = true, italic_base: i32 = true,
+        lig_kern_base: i32 = true, kern_base: i32 = true, exten_base: i32 = true, param_base: i32 = true,
+        pdf_font_type: i32 = false, pdf_font_attr: i32 = false, pdf_font_nobuiltin_tounicode: bool = false, pdf_char_used: A<u8, 32> = false,
+        pdf_font_size: i32 = false, pdf_font_num: i32 = false, pdf_font_map: i32 = false,
+        vf_packet_base: i32 = false, vf_default_font: i32 = false, vf_local_font_num: i32 = false, vf_e_fnts: i32 = false, vf_i_fnts: i32 = false,
+        pdf_font_blink: i32 = false, pdf_font_elink: i32 = false, pdf_font_has_space_char: bool = false,
+        pdf_font_stretch: i32 = false, pdf_font_shrink: i32 = false, pdf_font_step: i32 = false, pdf_font_expand_ratio: i32 = false, pdf_font_auto_expand: bool = false,
+        pdf_font_lp_base: i32 = false, pdf_font_rp_base: i32 = false, pdf_font_ef_base: i32 = false, pdf_font_kn_bs_base: i32 = false,
+        pdf_font_st_bs_base: i32 = false, pdf_font_sh_bs_base: i32 = false, pdf_font_kn_bc_base: i32 = false, pdf_font_kn_ac_base: i32 = false,
+    ],
+    after: [
+        sec!(xeq_level: i32[XEQ_LEVEL_CAP], |_| (0, XEQ_LEVEL_CAP), false),
+        sec!(hyf_distance: i32[35112], |t| (0, t.trie_op_ptr as usize + 1), true),
+        sec!(hyf_num: i32[35112], |t| (0, t.trie_op_ptr as usize + 1), true),
+        sec!(hyf_next: i32[35112], |t| (0, t.trie_op_ptr as usize + 1), true),
+        sec!(trie_op_hash: i32[TRIE_OP_HASH_CAP], |_| (0, TRIE_OP_HASH_CAP), false),
+        sec!(trie_op_lang: i32[35112], |_| (0, 35112), false),
+        sec!(trie_op_val: i32[35112], |_| (0, 35112), false),
+        sec!(cm_arena: i32[CM_ARENA_CAP], |t| (0, t.v_image.cm.top as usize), false),
+        sec!(cm_ops: u8[CM_OPS_CAP], |t| (0, t.v_image.cm.ops_top as usize), false),
+    ],
+};
 
 impl Tex {
     /// Allocates the image in a 2 MiB-aligned reservation and constructs `Host` in place.  Every
@@ -1770,6 +932,7 @@ fn raw_alloc(host: Host) -> &'static mut Tex {
     t
 }
 
-/// Total POD size must stay under 2 GiB, so that `disp32(%rdi,%rcx,8)` addressing works.
+/// Total POD size and transient cache offsets must stay under 2 GiB, so that `disp32(%rdi,%rcx,8)` addressing works.
 const _: () = assert!(core::mem::offset_of!(Tex, host) < (1usize << 31));
+const _: () = assert!(core::mem::size_of::<Tex>() < (1usize << 31));
 

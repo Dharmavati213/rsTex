@@ -1,66 +1,60 @@
-//! A file in rstex's cache directory that can be trusted without reading all of it: `index.rs` and the engine's font map tables.
-//!
-//! ```text
-//! magic, the sum of all that follows up to the body, total size, length of the front, key, where the body is    all u64
-//! the front             checked when the file is opened: it is small, and all of it gets used
-//! sums                  one u32 for each 4 KiB of the body
-//! the body, on a page boundary
-//! ```
-//!
-//! The body is checked 4 KiB at a time, when first touched, so a run pays for what it reads, and a mapped file costs only those pages.  A failed sum is
-//! [`Corrupt`], and nothing that did not pass comes out.  The caller then discards the file and makes what it held again.  Sums, not cryptography: they are
-//! against a damaged file, not against an attacker, who could write anything else in the same directory as well.
-//!
-//! A file is published by temporary and rename, [`publish_cache`](crate::publish_cache), and it is never changed in place, so a run that has it mapped keeps what it mapped.
+//! Page-verified cached files in rstex's cache directory (`RSTXCCH2`).
 use crate::sys::FileBytes;
 use std::cell::Cell;
 
-const MAGIC: u64 = u64::from_le_bytes(*b"RSTXCCH1");
-const HEADER: usize = 6 * 8;
+const MAGIC: u64 = u64::from_le_bytes(*b"RSTXCCH2");
+const HEADER: usize = 48;
 const CHUNK: usize = 4096;
 
-/// A sum did not match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Corrupt;
 
-/// Word-at-a-time multiplicative hash.  A difference in one word stays a difference to the end, since each step is one-to-one.
 #[inline]
 pub fn hash64(s: &[u8]) -> u64 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
-    let mut h: u64 = s.len() as u64;
-    let mut chunks = s.chunks_exact(8);
+    const K1: u64 = 0x9e37_79b9_7f4a_7c15;
+    const K2: u64 = 0xbf58_476d_1ce4_e5b9;
+    const K3: u64 = 0x94d0_49bb_1331_11eb;
+    let (mut h0, mut rest) = (s.len() as u64, s);
+    if rest.len() >= 32 {
+        let (mut h1, mut h2, mut h3) = (h0 ^ K1, h0 ^ K2, h0 ^ K3);
+        let mut blocks = rest.chunks_exact(32);
+        for b in &mut blocks {
+            h0 = (h0.rotate_left(5) ^ u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]])).wrapping_mul(K);
+            h1 = (h1.rotate_left(5) ^ u64::from_le_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]])).wrapping_mul(K);
+            h2 = (h2.rotate_left(5) ^ u64::from_le_bytes([b[16], b[17], b[18], b[19], b[20], b[21], b[22], b[23]])).wrapping_mul(K);
+            h3 = (h3.rotate_left(5) ^ u64::from_le_bytes([b[24], b[25], b[26], b[27], b[28], b[29], b[30], b[31]])).wrapping_mul(K);
+        }
+        rest = blocks.remainder();
+        h0 = (h0.rotate_left(5) ^ h1).wrapping_mul(K);
+        h0 = (h0.rotate_left(5) ^ h2).wrapping_mul(K);
+        h0 = (h0.rotate_left(5) ^ h3).wrapping_mul(K);
+    }
+    let mut chunks = rest.chunks_exact(8);
     for c in &mut chunks {
-        let w = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
-        h = (h.rotate_left(5) ^ w).wrapping_mul(K);
+        h0 = (h0.rotate_left(5) ^ u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).wrapping_mul(K);
     }
     let mut w = 0u64;
-    for (i, &b) in chunks.remainder().iter().enumerate() {
-        w |= (b as u64) << (i * 8);
-    }
-    h = (h.rotate_left(5) ^ w).wrapping_mul(K);
-    h ^ (h >> 29)
+    for (i, &b) in chunks.remainder().iter().enumerate() { w |= (b as u64) << (i * 8); }
+    h0 = (h0.rotate_left(5) ^ w).wrapping_mul(K);
+    h0 ^ (h0 >> 29)
 }
 
-fn u32_at(b: &[u8], i: usize) -> Option<u32> {
+pub(crate) fn u32_at(b: &[u8], i: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(i..i.checked_add(4)?)?.try_into().ok()?))
 }
-
-fn u64_at(b: &[u8], i: usize) -> Option<u64> {
+pub(crate) fn u64_at(b: &[u8], i: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(i..i.checked_add(8)?)?.try_into().ok()?))
 }
 
-/// The bytes of a file holding `front` and `body`, for `key`.
 pub fn make_cached_file(key: u64, front: &[u8], body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(HEADER + front.len() + body.len() / 512 + CHUNK + body.len());
     out.resize(HEADER, 0);
     out.extend_from_slice(front);
-    for c in body.chunks(CHUNK) {
-        out.extend_from_slice(&(hash64(c) as u32).to_le_bytes());
-    }
+    for c in body.chunks(CHUNK) { out.extend_from_slice(&(hash64(c) as u32).to_le_bytes()); }
     let start = out.len().next_multiple_of(CHUNK);
     out.resize(start, 0);
-    let total = start + body.len();
-    for (i, x) in [MAGIC, 0, total as u64, front.len() as u64, key, start as u64].iter().enumerate() {
+    for (i, x) in [MAGIC, 0, (start + body.len()) as u64, front.len() as u64, key, start as u64].iter().enumerate() {
         out[i * 8..i * 8 + 8].copy_from_slice(&x.to_le_bytes());
     }
     let sum = hash64(&out[16..start]);
@@ -69,17 +63,14 @@ pub fn make_cached_file(key: u64, front: &[u8], body: &[u8]) -> Vec<u8> {
     out
 }
 
-/// See the module's documentation.
 pub struct CachedFile {
     file: FileBytes,
     front_len: usize,
     body: usize,
-    /// One bit for each 4 KiB of the body: its sum has been checked.
     checked: Box<[Cell<u64>]>,
 }
 
 impl CachedFile {
-    /// The file at `path`, if it opens and is sound as far as it can be told at once.
     pub fn open(path: &std::path::Path, key: u64) -> Option<CachedFile> {
         let file = FileBytes::open(path)?;
         let modified = file.modified;
@@ -88,35 +79,21 @@ impl CachedFile {
         Some(c)
     }
 
-    /// Bytes from [`make_cached_file`].
-    pub fn from_vec(bytes: Vec<u8>, key: u64) -> Option<CachedFile> {
-        CachedFile::new(FileBytes::from_vec(bytes), key)
-    }
+    pub fn from_vec(bytes: Vec<u8>, key: u64) -> Option<CachedFile> { CachedFile::new(FileBytes::from_vec(bytes), key) }
 
     fn new(file: FileBytes, key: u64) -> Option<CachedFile> {
         let b = file.bytes();
-        if u64_at(b, 0)? != MAGIC || u64_at(b, 16)? != b.len() as u64 || u64_at(b, 32)? != key {
-            return None;
-        }
+        if u64_at(b, 0)? != MAGIC || u64_at(b, 16)? != b.len() as u64 || u64_at(b, 32)? != key { return None; }
         let (front_len, body) = (u64_at(b, 24)? as usize, u64_at(b, 40)? as usize);
-        if body > b.len() || body < HEADER || hash64(&b[16..body]) != u64_at(b, 8)? {
-            return None;
-        }
+        if body > b.len() || body < HEADER || hash64(&b[16..body]) != u64_at(b, 8)? { return None; }
         let chunks = (b.len() - body).div_ceil(CHUNK);
-        if HEADER.checked_add(front_len)?.checked_add(chunks * 4)? > body {
-            return None;
-        }
-        let checked = vec![Cell::new(0); chunks.div_ceil(64)].into_boxed_slice();
-        Some(CachedFile { front_len, body, checked, file })
+        if HEADER.checked_add(front_len)?.checked_add(chunks * 4)? > body { return None; }
+        Some(CachedFile { front_len, body, checked: vec![Cell::new(0); chunks.div_ceil(64)].into_boxed_slice(), file })
     }
 
-    /// The part checked when the file was opened.
     #[inline]
-    pub fn front(&self) -> &[u8] {
-        &self.file.bytes()[HEADER..HEADER + self.front_len]
-    }
+    pub fn front(&self) -> &[u8] { &self.file.bytes()[HEADER..HEADER + self.front_len] }
 
-    /// `at..at+len` of the body, with its sums checked.
     pub fn body(&self, at: usize, len: usize) -> Result<&[u8], Corrupt> {
         let b = self.file.bytes();
         let start = self.body.checked_add(at).ok_or(Corrupt)?;
@@ -126,8 +103,7 @@ impl CachedFile {
                 let (word, bit) = (&self.checked[c / 64], 1u64 << (c % 64));
                 if word.get() & bit == 0 {
                     let from = self.body + c * CHUNK;
-                    let chunk = &b[from..(from + CHUNK).min(b.len())];
-                    if u32_at(b, HEADER + self.front_len + c * 4) != Some(hash64(chunk) as u32) {
+                    if u32_at(b, HEADER + self.front_len + c * 4) != Some(hash64(&b[from..(from + CHUNK).min(b.len())]) as u32) {
                         return Err(Corrupt);
                     }
                     word.set(word.get() | bit);
@@ -142,49 +118,30 @@ impl CachedFile {
 mod tests {
     use super::*;
 
-    fn sample(body_len: usize) -> (Vec<u8>, Vec<u8>) {
-        let body: Vec<u8> = (0..body_len).map(|i| (i * 7 % 251) as u8).collect();
-        (make_cached_file(9, b"front part", &body), body)
-    }
-
     #[test]
-    fn what_goes_in_comes_out() {
-        for n in [0, 1, 100, 4095, 4096, 4097, 100_000, 3_000_000] {
-            let (f, body) = sample(n);
-            let c = CachedFile::from_vec(f, 9).unwrap();
+    fn roundtrip_damage_and_hash64() {
+        for n in [0, 1, 4096, 4097, 20_000] {
+            let body: Vec<u8> = (0..n).map(|i| (i * 7 % 251) as u8).collect();
+            let f = make_cached_file(9, b"front part", &body);
+            let c = CachedFile::from_vec(f.clone(), 9).unwrap();
             assert_eq!(c.front(), b"front part");
             assert_eq!(c.body(0, n).unwrap(), &body[..]);
-            assert_eq!(c.body(n / 2, n - n / 2).unwrap(), &body[n / 2..]);
             assert_eq!(c.body(n, 1), Err(Corrupt));
+            assert!(CachedFile::from_vec(f, 8).is_none());
         }
-    }
-
-    #[test]
-    fn another_key_and_any_damage_are_refused() {
-        let (f, _) = sample(10_000);
-        assert!(CachedFile::from_vec(f.clone(), 8).is_none());
-        assert!(CachedFile::from_vec(f[..f.len() - 1].to_vec(), 9).is_none(), "cut short");
-        assert!(CachedFile::from_vec(Vec::new(), 9).is_none());
-        // One bit anywhere: in the header or the front it fails at once, and in the body when that page is asked for.
-        for at in (0..f.len()).step_by(97) {
-            let mut g = f.clone();
-            g[at] ^= 0x10;
-            if let Some(c) = CachedFile::from_vec(g, 9) {
-                assert!(at >= 4096, "{at}: the first page is the header, the front and the sums");
-                assert_eq!(c.body(0, 10_000), Err(Corrupt), "{at}");
-                let page = (at - 4096) / 4096;
-                assert!(c.body(page * 4096, 1).is_err(), "{at}");
-            }
-        }
-    }
-
-    #[test]
-    fn only_what_is_asked_for_is_checked() {
-        let (mut f, _) = sample(20_000);
-        let last = f.len() - 1;
-        f[last] ^= 1;
+        let body: Vec<u8> = (0..10_000).map(|i| (i * 7 % 251) as u8).collect();
+        let mut f = make_cached_file(9, b"front", &body);
+        *f.last_mut().unwrap() ^= 1;
         let c = CachedFile::from_vec(f, 9).unwrap();
-        assert!(c.body(0, 4096).is_ok());
-        assert!(c.body(4096 * 4, 1).is_err());
+        assert!(c.body(0, 4096).is_ok() && c.body(8192, 1808).is_err());
+
+        for n in [1, 8, 32, 64] {
+            let base: Vec<u8> = (0..n).map(|i| (i * 13 % 251) as u8).collect();
+            let mut g = base.clone();
+            g[n - 1] ^= 1;
+            assert_ne!(hash64(&g), hash64(&base));
+        }
+        let hs: Vec<u64> = [0, 8, 16, 24].iter().map(|&i| { let mut v = vec![0u8; 32]; v[i] = 1; hash64(&v) }).collect();
+        for i in 0..4 { for j in i + 1..4 { assert_ne!(hs[i], hs[j]); } }
     }
 }

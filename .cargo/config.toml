@@ -1,10 +1,11 @@
 # Static C runtime avoids dynamic loader startup overhead and ld.so.preload. Non-PIE avoids startup
 # relocations (no proc-macro crates exist in this workspace). Wrapping __register_frame_info skips
 # crtbeginT.o's startup .eh_frame walk while keeping .eh_frame_hdr available for unwinding.
+# x86-64-v3 unlocks AVX2/BMI1/BMI2/POPCNT/TZCNT/SSE4.2 while -fma preserves IEEE-754 glue rounding.
 [target.x86_64-unknown-linux-gnu]
-rustflags = ["-C", "target-feature=+crt-static", "-C", "relocation-model=static", "-C", "link-arg=-Wl,--wrap=__register_frame_info,--wrap=__deregister_frame_info,--defsym=__wrap___register_frame_info=0,--defsym=__wrap___deregister_frame_info=0"]
+rustflags = ["-C", "target-cpu=x86-64-v3", "-C", "target-feature=+crt-static,-fma", "-C", "relocation-model=static", "-C", "link-arg=-Wl,--wrap=__register_frame_info,--wrap=__deregister_frame_info,--defsym=__wrap___register_frame_info=0,--defsym=__wrap___deregister_frame_info=0"]
 # A doctest links against those libraries.
-rustdocflags = ["-C", "target-feature=+crt-static", "-C", "relocation-model=static", "-C", "link-arg=-Wl,--wrap=__register_frame_info,--wrap=__deregister_frame_info,--defsym=__wrap___register_frame_info=0,--defsym=__wrap___deregister_frame_info=0"]
+rustdocflags = ["-C", "target-cpu=x86-64-v3", "-C", "target-feature=+crt-static,-fma", "-C", "relocation-model=static", "-C", "link-arg=-Wl,--wrap=__register_frame_info,--wrap=__deregister_frame_info,--defsym=__wrap___register_frame_info=0,--defsym=__wrap___deregister_frame_info=0"]
 
 # Static CRT on Windows (macOS does not support static CRT).
 [target.x86_64-pc-windows-msvc]

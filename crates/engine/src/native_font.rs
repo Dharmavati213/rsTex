@@ -17,11 +17,9 @@
 //!
 //! `RSTEX_NO_PF` runs the real macros, and is in a checkpoint's key.  It is not under `--no-commute`, so that `tests/corpus/run.py compare`, which sets RSTEX_NO_COMMUTE, judges this path against the oracle.  `RSTEX_PF_PEAK` is a test of the margins below, `tests/native_font/run.py`; `RSTEX_PF_STATS` says at the end what became of the calls, and hashes what stays between runs.
 #![forbid(unsafe_code)]
-#![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
+#![allow(non_snake_case)]
 
-use crate::access::*;
 use crate::consts::*;
-use crate::host::*;
 use crate::raw::*;
 use crate::state::*;
 
@@ -180,20 +178,23 @@ impl Tex {
             return false;
         }
         // What is left of the real macros: the nodes of their conditions, in the order they come.  All follow each other, but for those of the second `\MT@find@file`, inside the `\ifx` on the alias.
+        // Once `sized[IF_NODE_SIZE]` is non-null (and without `stale_marks`), popping and immediately pushing back the same node is a bit-identical no-op, so any run of `pf_condition` needs at most 1 call.
         if v == 1 {
-            for _ in 0..10 {
+            if self.v_mem.sized[IF_NODE_SIZE] == NULL || cfg!(feature = "stale_marks") {
                 self.pf_condition();
             }
         } else {
-            for _ in 0..7 {
+            if self.v_mem.sized[IF_NODE_SIZE] == NULL || cfg!(feature = "stale_marks") {
                 self.pf_condition();
             }
             let q = self.get_node(IF_NODE_SIZE);
-            self.pf_condition();
-            self.pf_condition();
+            if self.v_mem.sized[IF_NODE_SIZE] == NULL || cfg!(feature = "stale_marks") {
+                self.pf_condition();
+            }
             self.free_node(q, IF_NODE_SIZE);
-            self.pf_condition();
-            self.pf_condition();
+            if cfg!(feature = "stale_marks") {
+                self.pf_condition();
+            }
         }
         // What comes through the main loop's assignments: `\escapechar\m@ne`, and then the hook's `\chardef`.  All other numbers are scanned inside `expand`, which puts these back, §388.  `RSTEX_PF_PEAK` shows the real macros leaving this.
         let hook = self.v_image.pf.hook;
@@ -321,15 +322,13 @@ impl Tex {
         if self.any_user_outer() && !self.pf_list_not_outer(body) {
             return false;
         }
+        let bad_tok = |t: i32| t < PLAIN_CHARS_FLOOR || t == par || (t >> 8) == SPACER || (t >= CS_TOKEN_FLAG && t <= CS_TOKEN_FLAG + FROZEN_DONT_EXPAND);
         // The list stands as `,<list>,`: the first comma is the one before the body.
         let mut at_item = true;
         let mut i = body;
         loop {
             let t = self.toks[i];
-            if t == 0 {
-                return false;
-            }
-            if t < PLAIN_CHARS_FLOOR || t == par || (t >> 8) == SPACER || (t >= CS_TOKEN_FLAG && t <= CS_TOKEN_FLAG + FROZEN_DONT_EXPAND) {
+            if t == 0 || bad_tok(t) {
                 return false;
             }
             if at_item && t == name[0] {
@@ -349,7 +348,7 @@ impl Tex {
                         if t == 0 {
                             return true;
                         }
-                        if t < PLAIN_CHARS_FLOOR || t == par || (t >> 8) == SPACER || (t >= CS_TOKEN_FLAG && t <= CS_TOKEN_FLAG + FROZEN_DONT_EXPAND) {
+                        if bad_tok(t) {
                             return false;
                         }
                         j += 1;
@@ -665,19 +664,7 @@ impl Tex {
         if !ok {
             return false;
         }
-        for &(name, t, e) in FIXED {
-            let cs = self.find_cs(name);
-            if cs == UNDEFINED_CONTROL_SEQUENCE {
-                return false;
-            }
-            let w = self.eqtb[cs];
-            if (w.b0() & !crate::native::ARMED_BITS) != t || w.rh() != e {
-                return false;
-            }
-            hard.push((cs, t, e));
-            seen.push(cs);
-        }
-        for &(name, t, e) in PRIMS {
+        for &(name, t, e) in FIXED.iter().chain(PRIMS) {
             let cs = self.find_cs(name);
             if cs == UNDEFINED_CONTROL_SEQUENCE {
                 return false;
@@ -755,11 +742,10 @@ impl Tex {
             pf.hard_e[k as i32] = e;
         }
         for (k, &cs) in soft.iter().enumerate() {
+            let t = self.eqtb[cs].b0();
+            let pf = &mut self.v_image.pf;
             pf.soft_cs[k as i32] = cs;
-        }
-        for k in 0..self.v_image.pf.n_soft {
-            let cs = self.v_image.pf.soft_cs[k];
-            self.v_image.pf.soft_t[k] = self.eqtb[cs].b0();
+            pf.soft_t[k as i32] = t;
         }
         true
     }

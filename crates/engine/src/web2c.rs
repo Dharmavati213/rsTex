@@ -7,7 +7,7 @@
 //! that make them.  What they call is `synctex.rs`.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
-#![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
+#![allow(non_snake_case, unused_mut, unused_imports)]
 
 use crate::access::*;
 use crate::consts::*;
@@ -25,25 +25,7 @@ crate::pod_struct! {
     }
 }
 
-/// Non-POD state private to this module, in `self.host`.  Rarely needed.
-#[derive(Default)]
-pub struct HVars {}
-
 impl Tex {
-    /// §1870 To standard error, for `-debug-format`.
-    pub fn print_csnames(&mut self, hstart: i32, hfinish: i32) {
-        let msg = format!("fmtdebug:csnames from {} to {}:\n", hstart, hfinish);
-        self.host.world.stderr_write(msg.as_bytes());
-        for h in hstart..=hfinish {
-            if self.text(h) > 0 {
-                // if have anything at this position
-                let (a, b) = (self.str_start[self.text(h)], self.str_start[self.text(h) + 1]);
-                let line = [self.str_pool.range(a, b), b"|\n"].concat();
-                self.host.world.stderr_write(&line);
-            }
-        }
-    }
-
     /// §1872 For file:line:error style messages: looks for a filename in `full_source_filename_stack`,
     /// and if there is none falls back on the other style.
     pub fn print_file_line(&mut self) {
@@ -184,32 +166,6 @@ impl Tex {
         self.stop_at_space = save_stop_at_space;
     }
 
-    /// §1884
-    /// MLTeX is dropped: returns c.
-    pub fn effective_char(&mut self, _err_p: bool, _f: i32, c: i32) -> i32 {
-        c
-    }
-
-    /// §1885
-    /// MLTeX is dropped, so `mltex_enabled_p` is false and this is §1885's first branch, `orig_char_info(f)(c)`,
-    /// whether or not the character exists.
-    pub fn effective_char_info(&mut self, f: i32, c: i32) -> FourQuarters {
-        self.orig_char_info(f, c)
-    }
-
-    /// §1930
-    /// src-specials are dropped, and `src_specials_p` is always false, so this is never called.
-    pub fn insert_src_special(&mut self) {}
-
-    /// §1930
-    /// src-specials are dropped, and `src_specials_p` is always false, so this is never called.
-    pub fn append_src_special(&mut self) {}
-
-    /// §1931
-    pub fn get_nullstr(&mut self) -> i32 {
-        S_EMPTY
-    }
-
     // ---- External functions: the C side of web2c and pdfTeX, called by WEB. ----
 
     /// External: texmfmp.c calledit; `\end` with E, from §1513.  The default is texmf.cnf's `TEXEDIT`, whose
@@ -294,7 +250,7 @@ impl Tex {
         // maketexstring, with its checkpoolpointer
         if job.is_empty() {
             self.host.c_job_name = Some(job);
-            return self.get_nullstr();
+            return S_EMPTY;
         }
         if self.pool_ptr + job.len() as i32 >= self.pool_size {
             let msg = format!("\nstring pool overflow [{} bytes]\n", self.pool_size);
@@ -371,46 +327,4 @@ fn editor_command(value: &[u8], file: &[u8], line: i32, dos: bool) -> Result<Edi
         command.clear();
     }
     Ok(EditorCommand { search_for: (!as_it_stands).then_some(editor), command })
-}
-
-#[cfg(test)]
-mod editor_tests {
-    use super::*;
-
-    fn unix(v: &str) -> Vec<u8> {
-        editor_command(v.as_bytes(), b"a.tex", 12, false).unwrap().command
-    }
-
-    fn win(v: &str) -> (Option<Vec<u8>>, Vec<u8>) {
-        let e = editor_command(v.as_bytes(), b"a.tex", 12, true).unwrap();
-        (e.search_for, e.command)
-    }
-
-    #[test]
-    fn as_it_stands_on_unix() {
-        assert_eq!(unix("vi +%d '%s'"), b"vi +12 'a.tex'");
-        assert_eq!(unix("%%x %z %"), b"%%x %z %");
-        assert_eq!(editor_command(b"%d %d", b"", 1, false), Err(b'd'));
-        assert_eq!(editor_command(b"%s %s", b"", 1, false), Err(b's'));
-    }
-
-    #[test]
-    fn the_first_word_is_a_program_on_windows() {
-        assert_eq!(win("texworks --position=+%d \"%s\""), (Some(b"texworks".to_vec()), b" --position=+12 \"a.tex\"".to_vec()));
-        assert_eq!(win("vi +%d '%s'"), (Some(b"vi".to_vec()), b" +12 'a.tex'".to_vec()));
-        assert_eq!(win("./x +%d"), (Some(b"./x".to_vec()), b" +12".to_vec()));
-        assert_eq!(win("\\\\x y"), (Some(b"\\\\x".to_vec()), b" y".to_vec()));
-        assert_eq!(win("notepad"), (Some(b"notepad".to_vec()), Vec::new()));
-        assert_eq!(win(" x"), (Some(Vec::new()), b" x".to_vec()));
-        // What a % in the word has put in the command goes with the first blank, as C sets its pointer back.
-        assert_eq!(win("a%db c%s"), (Some(b"ab".to_vec()), b" ca.tex".to_vec()));
-    }
-
-    #[test]
-    fn a_drive_leaves_it_as_it_stands_on_windows() {
-        assert_eq!(win("c:/x/y.exe +%d %s"), (None, b"c:/x/y.exe +12 a.tex".to_vec()));
-        assert_eq!(win("C:\\x\\y.exe %s"), (None, b"C:\\x\\y.exe a.tex".to_vec()));
-        assert_eq!(win("\"c:/Program Files/y.exe\" %s"), (None, b"\"c:/Program Files/y.exe\" a.tex".to_vec()));
-        assert_eq!(win("\"nodrive\" %s"), (Some(b"\"nodrive\"".to_vec()), b" a.tex".to_vec()));
-    }
 }

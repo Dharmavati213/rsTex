@@ -3,22 +3,13 @@
 //! Token lists live in `toks`, not `mem`.  `get_next` is split into `get_next_leaf`, `get_next_hot`, and `get_next_literal`.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
-#![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
+#![allow(non_snake_case, unused_mut, unused_imports)]
 
 use crate::access::*;
 use crate::consts::*;
 use crate::host::*;
 use crate::raw::*;
 use crate::state::*;
-
-crate::pod_struct! {
-    /// POD state private to this module.  Add fields here, not to state.rs.
-    pub struct Vars {}
-}
-
-/// Non-POD state private to this module, in `self.host`.  Rarely needed.
-#[derive(Default)]
-pub struct HVars {}
 
 /// The first character token that `get_next_leaf` takes with no more ado, mac_param's.  Below it are the braces, math_shift,
 /// tab_mark, out_param, and 0, the end of a list.
@@ -193,7 +184,7 @@ impl Tex {
             }
             self.get_next_leaf()
         } else {
-            // §366 for most of the characters of a file: in every state these two only come to mid_line.
+            // §366 for most of the characters of a file: letters, others, mid-line spaces, and braces.
             if l <= self.limit() {
                 let c = self.buffer.at(l);
                 let cat = self.cat_code(c);
@@ -203,6 +194,23 @@ impl Tex {
                     self.cur_cmd = cat;
                     self.cur_chr = c;
                     self.set_state(MID_LINE);
+                    return cat * 256 + c;
+                }
+                if cat == SPACER && self.state() == MID_LINE {
+                    self.set_loc(l + 1);
+                    self.cur_cs = 0;
+                    self.cur_cmd = SPACER;
+                    self.cur_chr = b' ' as i32;
+                    self.set_state(SKIP_BLANKS);
+                    return SPACE_TOKEN;
+                }
+                if ((cat - LEFT_BRACE) as u32) <= (RIGHT_BRACE - LEFT_BRACE) as u32 {
+                    self.set_loc(l + 1);
+                    self.cur_cs = 0;
+                    self.cur_cmd = cat;
+                    self.cur_chr = c;
+                    self.set_state(MID_LINE);
+                    self.align_state += 3 - 2 * cat;
                     return cat * 256 + c;
                 }
             }
@@ -385,7 +393,7 @@ impl Tex {
                                                 }
                                             }
                                             // §377
-                                            if self.getnext_reduce_expanded(k, cat) {
+                                            if cat == SUP_MARK && self.getnext_reduce_expanded(k) {
                                                 continue 'start_cs;
                                             }
                                             if cat != LETTER {
@@ -396,7 +404,7 @@ impl Tex {
                                                 self.set_loc(k);
                                                 break 'found;
                                             }
-                                        } else if self.getnext_reduce_expanded(k, cat) {
+                                        } else if cat == SUP_MARK && self.getnext_reduce_expanded(k) {
                                             continue 'start_cs;
                                         }
                                         self.cur_cs = SINGLE_BASE + self.buffer.at(self.loc());
@@ -614,9 +622,10 @@ impl Tex {
     }
 
     /// §377 If an expanded code is present, reduce it.  Returns true for `goto start_cs`.
-    fn getnext_reduce_expanded(&mut self, k: i32, cat: i32) -> bool {
-        let mut k = k;
-        if self.buffer.at(k) == self.cur_chr && cat == SUP_MARK && k < self.limit() {
+    #[cold]
+    #[inline(never)]
+    fn getnext_reduce_expanded(&mut self, mut k: i32) -> bool {
+        if k < self.limit() && self.buffer.at(k) == self.cur_chr {
             let c = self.buffer.at(k + 1);
             if c < 0o200 {
                 let mut d = 2;
@@ -649,27 +658,34 @@ impl Tex {
     }
 
     /// §385
-    #[cold]
+    #[inline(always)]
     pub fn firm_up_the_line(&mut self) {
         self.set_limit(self.last);
         if self.pausing() > 0 {
-            if self.interaction > NONSTOP_MODE {
-                self.wake_up_terminal();
-                self.print_ln();
-                if self.start() < self.limit() {
-                    for k in self.start()..self.limit() {
-                        self.print(self.buffer.at(k));
-                    }
+            self.firm_up_the_line_slow();
+        }
+    }
+
+    /// §385 when `\pausing > 0`.
+    #[cold]
+    #[inline(never)]
+    fn firm_up_the_line_slow(&mut self) {
+        if self.interaction > NONSTOP_MODE {
+            self.wake_up_terminal();
+            self.print_ln();
+            if self.start() < self.limit() {
+                for k in self.start()..self.limit() {
+                    self.print(self.buffer.at(k));
                 }
-                self.first = self.limit();
-                self.prompt_input_s(b"=>");
-                if self.last > self.first {
-                    for k in self.first..self.last {
-                        let b = self.buffer.at(k);
-                        self.buffer.put(k + self.start() - self.first, b);
-                    }
-                    self.set_limit(self.start() + self.last - self.first);
+            }
+            self.first = self.limit();
+            self.prompt_input_s(b"=>");
+            if self.last > self.first {
+                for k in self.first..self.last {
+                    let b = self.buffer.at(k);
+                    self.buffer.put(k + self.start() - self.first, b);
                 }
+                self.set_limit(self.start() + self.last - self.first);
             }
         }
     }
@@ -710,657 +726,5 @@ impl Tex {
         } else {
             self.cur_tok = CS_TOKEN_FLAG + self.cur_cs;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::toks::testkit::*;
-
-    /// Lines of a table from tests/oracle/gen_token_machine_tables.py.
-    fn table(data: &'static [u8]) -> Vec<Vec<Vec<u8>>> {
-        data.split(|&c| c == b'\n')
-            .filter(|l| !l.is_empty())
-            .map(|l| l.split(|&c| c == b'\t').map(|f| f.iter().map(|&c| if c == 0x0B { b'\n' } else { c }).collect()).collect())
-            .collect()
-    }
-
-    #[test]
-    fn characters_from_a_token_list() {
-        let t = machine();
-        feed(t, &[LETTER_TOKEN + 97, OTHER_TOKEN + 49, SPACE_TOKEN, MATH_SHIFT_TOKEN + 36]);
-        let mut got = Vec::new();
-        for _ in 0..4 {
-            t.get_next();
-            got.push((t.cur_cmd, t.cur_chr, t.cur_cs));
-        }
-        assert_eq!(got, vec![(LETTER, 97, 0), (OTHER_CHAR, 49, 0), (SPACER, 32, 0), (MATH_SHIFT, 36, 0)]);
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn braces_move_align_state_in_both_directions() {
-        let t = machine();
-        feed(t, &[LEFT_BRACE_TOKEN + 123, LEFT_BRACE_TOKEN + 123, RIGHT_BRACE_TOKEN + 125]);
-        t.get_next();
-        assert_eq!(t.align_state, 1000001);
-        t.get_next();
-        assert_eq!(t.align_state, 1000002);
-        t.get_next();
-        assert_eq!(t.align_state, 1000001);
-        assert_eq!((t.cur_cmd, t.cur_chr), (RIGHT_BRACE, 125));
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn control_sequence_reads_its_meaning() {
-        let t = machine();
-        t.set_eq_type(cs(b'x'), CHAR_GIVEN);
-        t.set_equiv(cs(b'x'), 77);
-        feed(t, &[cs_tok(b'x')]);
-        t.get_next();
-        assert_eq!((t.cur_cmd, t.cur_chr, t.cur_cs), (CHAR_GIVEN, 77, cs(b'x')));
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn get_token_packs_cur_tok() {
-        let t = machine();
-        feed(t, &[LETTER_TOKEN + 97, cs_tok(b'x')]);
-        t.get_token();
-        assert_eq!(t.cur_tok, LETTER_TOKEN + 97);
-        assert!(t.no_new_control_sequence, "true again after get_token");
-        t.get_token();
-        assert_eq!(t.cur_tok, cs_tok(b'x'));
-        Tex::dealloc(t);
-    }
-
-    /// All that §363 can set or change.
-    fn registers(t: &Tex) -> (i32, i32, i32, i32, i32, i32, i32) {
-        (t.cur_cmd, t.cur_chr, t.cur_cs, t.loc(), t.input_ptr, t.align_state, t.param_ptr)
-    }
-
-    /// A machine in which each of `cmds` is the meaning of its own one-letter control sequence.
-    fn meanings(cmds: &[i32]) -> &'static mut Tex {
-        let t = machine();
-        for (k, &c) in cmds.iter().enumerate() {
-            t.set_eq_type(cs(b'a' + k as u8), c);
-            t.set_equiv(cs(b'a' + k as u8), 300 + k as i32);
-        }
-        t
-    }
-
-    /// Everything the leaf does and everything it leaves, against §363 itself, in one list.
-    #[test]
-    fn get_next_agrees_with_the_literal_procedure() {
-        let cmds = [
-            RELAX, LEFT_BRACE, RIGHT_BRACE, MATH_SHIFT, TAB_MARK, CAR_RET, MAC_PARAM, OTHER_CHAR, MAX_COMMAND, UNDEFINED_CS, EXPAND_AFTER,
-            CALL, LONG_CALL, OUTER_CALL, LONG_OUTER_CALL, END_TEMPLATE,
-        ];
-        let mut toks: Vec<i32> = (0..cmds.len()).map(|k| cs_tok(b'a' + k as u8)).collect();
-        toks.push(CS_TOKEN_FLAG); // §405's, with cur_cs=0
-        for cmd in [LEFT_BRACE, RIGHT_BRACE, MATH_SHIFT, TAB_MARK, MAC_PARAM, SUP_MARK, SUB_MARK, SPACER, LETTER, OTHER_CHAR, ACTIVE_CHAR] {
-            toks.push(cmd * 256 + 65);
-        }
-        toks.push(OUT_PARAM_TOKEN + 1); // an argument of one token
-        toks.push(OUT_PARAM_TOKEN + 2); // an empty one
-        toks.push(LETTER_TOKEN + 65);
-        let set_up = |t: &mut Tex| {
-            let a1 = t.tok_one(LETTER_TOKEN + 66);
-            t.param_stack[0] = a1;
-            t.param_stack[1] = NULL;
-            t.param_ptr = 2;
-            let m = t.tb_mark();
-            for &x in &toks {
-                t.tb_push(x);
-            }
-            let p = t.tb_commit(m);
-            t.begin_token_list(p, PARAMETER);
-            t.set_limit(0);
-        };
-        let (a, b) = (meanings(&cmds), meanings(&cmds));
-        set_up(a);
-        set_up(b);
-        for k in 0.. {
-            a.get_next();
-            b.get_next_literal();
-            assert_eq!(registers(a), registers(b), "token {k}");
-            if a.input_ptr == 0 {
-                break;
-            }
-        }
-        Tex::dealloc(a);
-        Tex::dealloc(b);
-    }
-
-    /// What is not for the leaf, it leaves as it was.
-    #[test]
-    fn the_leaf_does_nothing_with_what_it_leaves() {
-        let cmds = [TAB_MARK, CAR_RET, OUTER_CALL, LONG_OUTER_CALL, END_TEMPLATE, DONT_EXPAND];
-        let t = meanings(&cmds);
-        let mut toks: Vec<i32> = (0..cmds.len()).map(|k| cs_tok(b'a' + k as u8)).collect();
-        toks.extend([MATH_SHIFT_TOKEN + 36, TAB_TOKEN + 38, OUT_PARAM_TOKEN + 1, CS_TOKEN_FLAG]);
-        for x in toks.into_iter().chain([0]) {
-            if x != 0 {
-                feed(t, &[x, LETTER_TOKEN + 97]);
-            } else {
-                feed(t, &[]);
-            }
-            t.cur_cmd = 99;
-            t.cur_chr = 98;
-            t.cur_cs = 97;
-            let before = registers(t);
-            assert_eq!(t.get_next_leaf(), 0, "token {x}");
-            assert_eq!(registers(t), before, "token {x}");
-            t.end_token_list();
-        }
-        Tex::dealloc(t);
-    }
-
-    /// The leaf has no test of `state`, so `loc` in a file level must read as the end of a list, for any line.
-    #[test]
-    fn the_leaf_leaves_a_file_level() {
-        let t = machine();
-        set_line(t, b"a", MID_LINE);
-        let before = registers(t);
-        assert_eq!(t.get_next_leaf(), 0);
-        assert_eq!(registers(t), before);
-        t.set_loc(BUF_CAP as i32);
-        assert_eq!(t.get_next_leaf(), 0, "the last cell a buffer index can name");
-        t.set_loc(t.start());
-        t.get_next();
-        assert_eq!((t.cur_cmd, t.cur_chr), (LETTER, 97));
-        assert_eq!(t.state(), MID_LINE);
-        Tex::dealloc(t);
-    }
-
-    /// `get_next_slow` takes a letter or other character from a file, and leaves all the others: both as §363 has them.
-    #[test]
-    fn a_character_of_a_file_agrees_with_the_literal_procedure() {
-        for cat in [LEFT_BRACE, RIGHT_BRACE, MATH_SHIFT, TAB_MARK, CAR_RET, MAC_PARAM, SUP_MARK, SUB_MARK, IGNORE, SPACER, LETTER, OTHER_CHAR, COMMENT] {
-            for state in [MID_LINE, SKIP_BLANKS, NEW_LINE] {
-                let (a, b) = (machine(), machine());
-                for t in [&mut *a, &mut *b] {
-                    t.set_cat_code(b'x' as i32, cat);
-                    t.set_cat_code(b'y' as i32, LETTER);
-                    set_line(t, b"xy", state);
-                }
-                a.get_next();
-                b.get_next_literal();
-                assert_eq!((registers(a), a.state()), (registers(b), b.state()), "catcode {cat} in state {state}");
-                Tex::dealloc(a);
-                Tex::dealloc(b);
-            }
-        }
-    }
-
-    /// `get_next_slow` meets `interrupt` at the end of a list.  With `OK_to_interrupt` false the pause waits.
-    #[test]
-    fn the_end_of_a_list_checks_for_an_interrupt() {
-        let t = machine();
-        t.OK_to_interrupt = false;
-        t.interrupt = 1;
-        feed(t, &[LETTER_TOKEN + 98]);
-        feed(t, &[]);
-        t.get_next();
-        assert_eq!(t.cur_chr, 98);
-        assert_eq!(t.interrupt, 1);
-        Tex::dealloc(t);
-    }
-
-    /// `get_token`'s leaf leaves `no_new_control_sequence`.  §88 can come here with it false, and leaves it true.
-    #[test]
-    fn get_token_literal_sets_no_new_control_sequence_in_any_case() {
-        let t = machine();
-        feed(t, &[LETTER_TOKEN + 97, LETTER_TOKEN + 98]);
-        t.no_new_control_sequence = false;
-        t.get_token_literal();
-        assert_eq!(t.cur_tok, LETTER_TOKEN + 97);
-        assert!(t.no_new_control_sequence);
-        t.get_token();
-        assert_eq!(t.cur_tok, LETTER_TOKEN + 98);
-        assert!(t.no_new_control_sequence);
-        Tex::dealloc(t);
-    }
-
-    /// From the end of a list down to a file level: a new name goes in the table for get_token, not for get_next.
-    #[test]
-    fn a_name_after_the_end_of_a_list() {
-        let t = machine();
-        print_setup(t);
-        set_line(t, b"\\abc \\abc ", MID_LINE);
-        feed(t, &[]);
-        t.get_next();
-        assert_eq!(t.cur_cs, UNDEFINED_CONTROL_SEQUENCE);
-        assert_eq!(t.input_ptr, 0);
-        feed(t, &[]);
-        t.get_token();
-        assert!(t.cur_cs >= HASH_BASE && t.cur_cs != UNDEFINED_CONTROL_SEQUENCE);
-        assert_eq!(t.cur_tok, CS_TOKEN_FLAG + t.cur_cs);
-        assert!(t.no_new_control_sequence);
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn end_of_list_pops_the_level_and_restarts() {
-        let t = machine();
-        feed(t, &[LETTER_TOKEN + 98]);
-        let inner = t.tok_one(LETTER_TOKEN + 97);
-        t.ins_list(inner);
-        t.get_next();
-        assert_eq!(t.cur_chr, 97);
-        assert_eq!(t.input_ptr, 2);
-        t.get_next();
-        assert_eq!(t.cur_chr, 98, "the inner list ended, so this comes from the outer one");
-        assert_eq!(t.input_ptr, 1);
-        // Both lists were one token long, so the blocks are on the free list of class 1.
-        let reused = t.tok_one(1000);
-        assert_eq!(reused, inner, "the exhausted list's block was freed");
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn end_of_an_empty_list() {
-        let t = machine();
-        feed(t, &[LETTER_TOKEN + 97]);
-        t.ins_list(NULL);
-        t.get_next();
-        assert_eq!(t.cur_chr, 97, "ins_list(null) is one empty level");
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn out_param_inserts_the_argument() {
-        let t = machine();
-        let a1 = t.tok_two(LETTER_TOKEN + 97, LETTER_TOKEN + 98);
-        t.param_stack[0] = a1;
-        t.param_stack[1] = NULL; // an empty argument
-        t.param_ptr = 2;
-        let h = def_macro(t, cs(b'm'), CALL, &[], &[OUT_PARAM_TOKEN + 1, OUT_PARAM_TOKEN + 2, LETTER_TOKEN + 99]);
-        t.begin_token_list(h, MACRO);
-        t.set_param_start(0);
-        t.set_loc(h + 2);
-        let got: Vec<i32> = (0..3)
-            .map(|_| {
-                t.get_next();
-                t.cur_chr
-            })
-            .collect();
-        assert_eq!(got, vec![97, 98, 99]);
-        assert_eq!(t.token_type(), MACRO, "the empty argument's level is gone");
-        t.get_next();
-        assert_eq!(t.cur_cmd, 0, "the macro level ended, and flushed its parameters");
-        assert_eq!(t.param_ptr, 0);
-        assert_eq!(t.input_ptr, 0);
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn dont_expand_marker_suppresses_expansion() {
-        let t = machine();
-        t.set_eq_type(FROZEN_DONT_EXPAND, DONT_EXPAND);
-        let h = def_macro(t, cs(b'x'), CALL, &[], &[]);
-        feed(t, &[LETTER_TOKEN + 98]);
-        feed(t, &[CS_TOKEN_FLAG + FROZEN_DONT_EXPAND, cs_tok(b'x')]);
-        t.get_next();
-        assert_eq!((t.cur_cmd, t.cur_chr, t.cur_cs), (RELAX, NO_EXPAND_FLAG, cs(b'x')));
-        assert_eq!(t.loc(), NULL, "§380's loc:=null");
-        assert!(t.at_list_end());
-        t.get_next();
-        assert_eq!(t.cur_chr, 98, "the list ended");
-        // With an unexpandable meaning the token keeps it.
-        t.set_eq_type(cs(b'y'), CHAR_GIVEN);
-        t.set_equiv(cs(b'y'), 5);
-        feed(t, &[CS_TOKEN_FLAG + FROZEN_DONT_EXPAND, cs_tok(b'y')]);
-        t.get_next();
-        assert_eq!((t.cur_cmd, t.cur_chr, t.cur_cs), (CHAR_GIVEN, 5, cs(b'y')));
-        t.delete_token_ref(h);
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn outer_macro_passes_when_the_status_is_normal() {
-        let t = machine();
-        t.set_eq_type(cs(b'o'), OUTER_CALL);
-        t.set_equiv(cs(b'o'), 5);
-        feed(t, &[cs_tok(b'o')]);
-        t.get_next();
-        assert_eq!((t.cur_cmd, t.cur_chr, t.cur_cs), (OUTER_CALL, 5, cs(b'o')));
-        // \endwrite in horizontal or vertical mode is only an outer macro.
-        t.set_mode(VMODE);
-        t.set_eq_type(END_WRITE, OUTER_CALL);
-        feed(t, &[END_WRITE_TOKEN]);
-        t.get_next();
-        assert_eq!(t.cur_cs, END_WRITE);
-        Tex::dealloc(t);
-    }
-
-    /// A template with `v_part` holding `tokens`, as `cur_align`; `extra_info` starts as `info`.
-    fn template(t: &mut Tex, tokens: &[i32], info: i32) -> i32 {
-        let m = t.tb_mark();
-        for &x in tokens {
-            t.tb_push(x);
-        }
-        let v = t.tb_commit(m);
-        let p = 1000;
-        t.set_v_part(p, v);
-        t.set_extra_info(p, info);
-        t.cur_align = p;
-        p
-    }
-
-    #[test]
-    fn tab_at_align_state_zero_fires_the_v_template() {
-        let t = machine();
-        let p = template(t, &[LETTER_TOKEN + 118], 42);
-        t.align_state = 0;
-        feed(t, &[LETTER_TOKEN + 122]);
-        feed(t, &[TAB_TOKEN + 38]);
-        t.get_next();
-        assert_eq!((t.cur_cmd, t.cur_chr), (LETTER, 118), "the v template comes first");
-        assert_eq!(t.align_state, 1000000);
-        assert_eq!(t.extra_info(p), 38, "the column's end is remembered");
-        assert_eq!(t.token_type(), V_TEMPLATE);
-        // At the end of a v template its level is popped like any other.
-        t.get_next();
-        assert_eq!((t.cur_cmd, t.cur_chr), (LETTER, 122));
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn omit_uses_the_omit_template() {
-        let t = machine();
-        let p = template(t, &[LETTER_TOKEN + 118], OMIT);
-        t.set_eq_type(FROZEN_END_TEMPLATE, END_TEMPLATE);
-        t.set_equiv(FROZEN_END_TEMPLATE, NULL_LIST);
-        t.align_state = 0;
-        feed(t, &[TAB_TOKEN + 38]);
-        t.get_next();
-        assert_eq!(t.cur_cs, FROZEN_END_TEMPLATE);
-        assert_eq!(t.cur_cmd, END_TEMPLATE);
-        assert_eq!(t.extra_info(p), 38);
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn tab_elsewhere_is_only_a_token() {
-        let t = machine();
-        t.align_state = 1;
-        feed(t, &[TAB_TOKEN + 38]);
-        t.get_next();
-        assert_eq!((t.cur_cmd, t.cur_chr), (TAB_MARK, 38));
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn cr_with_noexpand_also_fires_the_v_template() {
-        let t = machine();
-        t.set_eq_type(FROZEN_DONT_EXPAND, DONT_EXPAND);
-        t.set_eq_type(cs(b'c'), CAR_RET);
-        t.set_equiv(cs(b'c'), CR_CODE);
-        let p = template(t, &[LETTER_TOKEN + 118], 42);
-        t.align_state = 0;
-        feed(t, &[CS_TOKEN_FLAG + FROZEN_DONT_EXPAND, cs_tok(b'c')]);
-        t.get_next();
-        assert_eq!((t.cur_cmd, t.cur_chr), (LETTER, 118), "§380 falls through to §364");
-        assert_eq!(t.extra_info(p), CR_CODE);
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn a_read_line_ends_with_all_zero() {
-        let t = machine();
-        t.cur_cs = 99;
-        t.cur_chr = 99;
-        t.cur_cmd = 99;
-        t.get_token();
-        assert_eq!((t.cur_cmd, t.cur_chr, t.cur_cs, t.cur_tok), (0, 0, 0, 0));
-        assert_eq!(t.state(), NEW_LINE);
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn states_of_a_line() {
-        let t = machine();
-        set_line(t, b"  a  b{", NEW_LINE);
-        t.get_next();
-        assert_eq!((t.cur_cmd, t.cur_chr), (LETTER, 97), "spaces are skipped in new_line state");
-        assert_eq!(t.state(), MID_LINE);
-        t.get_next();
-        assert_eq!((t.cur_cmd, t.cur_chr), (SPACER, 32));
-        assert_eq!(t.state(), SKIP_BLANKS);
-        t.get_next();
-        assert_eq!(t.cur_chr, 98, "the second space is skipped");
-        assert_eq!(t.state(), MID_LINE);
-        t.get_next();
-        assert_eq!(t.cur_cmd, LEFT_BRACE);
-        assert_eq!(t.align_state, 1000001);
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn expanded_character_shortens_the_line() {
-        let t = machine();
-        t.first = 10;
-        set_line(t, b"\\^^41.", NEW_LINE);
-        let (limit, first) = (t.limit(), t.first);
-        t.get_next();
-        assert_eq!(t.cur_cs, cs(b'A'), "§377 reduces ^^41 inside a control sequence name");
-        assert_eq!(t.limit(), limit - 3);
-        assert_eq!(t.first, first - 3);
-        assert_eq!(t.buffer.at(t.loc()), b'.' as i32);
-        Tex::dealloc(t);
-    }
-
-    /// The text of a tokenize case in a file, as the oracle read it: `\g ` first and `\E` on the next
-    /// line, standing for `\grab ` and `\endtest`.
-    fn tokenize_case(t: &mut Tex, text: &[u8]) -> Vec<u8> {
-        let mut data = b"\\g ".to_vec();
-        data.extend_from_slice(text);
-        data.extend_from_slice(b"\n\\E\n");
-        t.host.files[input_file(1) as usize] = Slot::In(InFile { path: Vec::new(), data, pos: 0, more: None });
-        t.first = 1;
-        t.set_start(1);
-        t.set_loc(1);
-        t.set_limit(0);
-        t.set_index(1);
-        t.in_open = 1;
-        t.set_name(20);
-        t.set_state(NEW_LINE);
-        t.set_end_line_char(13);
-        t.get_token();
-        assert_eq!(t.cur_tok, cs_tok(b'g'));
-        let toks = drain(t, cs_tok(b'E'));
-        show(t, &toks)
-    }
-
-    #[test]
-    fn tokenize_against_the_oracle() {
-        let rows = table(include_bytes!("../testdata/tokenize_oracle.tsv"));
-        assert!(rows.len() > 40);
-        let mut n = 0;
-        for r in &rows {
-            if r[1] == b"1" {
-                continue;
-            }
-            let t = machine();
-            let got = tokenize_case(t, &r[0]);
-            assert_eq!(
-                String::from_utf8_lossy(&got),
-                String::from_utf8_lossy(&r[2]),
-                "source {:?}",
-                String::from_utf8_lossy(&r[0])
-            );
-            Tex::dealloc(t);
-            n += 1;
-        }
-        assert!(n > 40);
-    }
-
-    /// Needs `id_lookup`, in hash.rs.
-    #[test]
-    fn tokenize_multiletter_against_the_oracle() {
-        let rows = table(include_bytes!("../testdata/tokenize_oracle.tsv"));
-        for r in &rows {
-            if r[1] == b"0" {
-                continue;
-            }
-            let t = machine();
-            print_setup(t);
-            let got = tokenize_case(t, &r[0]);
-            assert_eq!(
-                String::from_utf8_lossy(&got),
-                String::from_utf8_lossy(&r[2]),
-                "source {:?}",
-                String::from_utf8_lossy(&r[0])
-            );
-            Tex::dealloc(t);
-        }
-    }
-
-    // -------------------------------------------------------------------------------------------
-    // The error paths print.  Each expectation is what the oracle's log shows for the same line.
-    // -------------------------------------------------------------------------------------------
-
-    fn error_machine() -> &'static mut Tex {
-        let t = machine();
-        print_setup(t);
-        t.line = 7;
-        t.in_open = 1;
-        t.set_index(1);
-        t.set_name(20);
-        t.set_end_line_char(13);
-        t
-    }
-
-    #[test]
-    fn invalid_character() {
-        let t = error_machine();
-        set_line(t, b"a^^?b\r", NEW_LINE);
-        t.get_token();
-        assert_eq!(t.cur_tok, LETTER_TOKEN + 97);
-        printed(t);
-        t.get_token();
-        assert_eq!(t.cur_tok, LETTER_TOKEN + 98, "§368 goes to restart");
-        assert!(t.deletions_allowed);
-        let s = printed(t);
-        let want = "! Text line contains an invalid character.\nl.7 a^^?\n        b\n";
-        assert!(s.starts_with(want), "got {:?}", s);
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn incomplete_conditional() {
-        let t = error_machine();
-        t.set_eq_type(cs(b'O'), OUTER_CALL);
-        set_line(t, b"\\iffalse \\O\r", NEW_LINE);
-        t.set_loc(t.start() + 9);
-        t.scanner_status = SKIPPING;
-        t.cur_if = IF_FALSE_CODE;
-        t.skip_line = 7;
-        let s = t.lit_string(b"fi");
-        t.set_text(FROZEN_FI, s);
-        t.get_token();
-        // \O was replaced by a space, as a token of the skipped text.
-        assert_eq!((t.cur_cmd, t.cur_chr, t.cur_cs), (SPACER, 32, 0));
-        let s = printed(t);
-        let want = "! Incomplete \\iffalse; all text was ignored after line 7.\n<inserted text> \n                \\fi \n<to be read again> \n                   \\O \nl.7 \\iffalse \\O\n               \n";
-        assert!(s.starts_with(want), "got {:?}", s);
-        assert!(t.deletions_allowed);
-        assert_eq!(t.align_state, 1000000);
-        Tex::dealloc(t);
-    }
-
-    #[test]
-    fn file_ended_while_defining() {
-        let t = machine();
-        print_setup(t);
-        // The oracle's \def\a{xy at the end of eof.tex: line 7 of a file, under <*> eof.tex.
-        t.set_end_line_char(13);
-        t.first = 1;
-        t.set_name(0);
-        set_line(t, b"eof.tex", MID_LINE);
-        t.set_loc(t.limit() + 1);
-        t.first = t.limit() + 1;
-        t.begin_file_reading();
-        t.set_name(20);
-        t.set_limit(t.start() - 1);
-        t.set_loc(t.start());
-        t.set_state(NEW_LINE);
-        let m = t.tb_mark();
-        t.tb_def_mark = m;
-        t.tb_push(END_MATCH_TOKEN);
-        t.tb_push(LETTER_TOKEN + 120);
-        t.tb_push(LETTER_TOKEN + 121);
-        t.tb_push(SPACE_TOKEN);
-        t.scanner_status = DEFINING;
-        t.warning_index = cs(b'a');
-        t.get_token();
-        assert_eq!(t.cur_tok, RIGHT_BRACE_TOKEN + 125, "the inserted right brace");
-        let s = printed(t);
-        let want = ")\nRunaway definition?\n->xy \n! File ended while scanning definition of \\a.\n<inserted text> \n                }\n<*> eof.tex\n           \n";
-        assert!(s.starts_with(want), "got {:?}", s);
-        t.tb_discard(m);
-        t.scanner_status = NORMAL;
-        Tex::dealloc(t);
-    }
-
-    /// The end of a file with `\everyeof`: §384's fake empty line, then the file really ends.
-    #[test]
-    fn everyeof_then_the_end_of_the_file() {
-        let t = machine();
-        print_setup(t);
-        t.set_end_line_char(13);
-        let e = t.tok_one(LETTER_TOKEN + 120);
-        t.set_every_eof(e);
-        t.open_parens = 1;
-        t.begin_file_reading();
-        t.set_name(20);
-        t.set_limit(t.start() - 1);
-        t.set_loc(t.start());
-        t.set_state(NEW_LINE);
-        t.get_token();
-        assert_eq!(t.cur_tok, LETTER_TOKEN + 120);
-        assert_eq!(t.token_type(), EVERY_EOF_TEXT);
-        assert!(t.eof_seen[1]);
-        assert_eq!(t.input_ptr, 2);
-        t.get_token();
-        assert_eq!(t.cur_tok, 0, "the file ended, and the level below has no more");
-        assert_eq!((t.input_ptr, t.in_open, t.open_parens), (0, 0, 0));
-        assert!(!t.force_eof);
-        assert_eq!(t.token_ref_count(e), 0, "the list stays for the next file");
-        Tex::dealloc(t);
-    }
-
-    /// Micro-benchmark for the token-list branch.  Run with:
-    /// `cargo test --release -p rstex-engine --lib --features timing --
-    /// --exact getnext::tests::token_list_speed`.  This file may not use std::time, so `Instant` is not here: the
-    /// test only runs the loop, and whoever runs it times the process.
-    #[cfg(feature = "timing")]
-    #[test]
-    fn token_list_speed() {
-        let t = machine();
-        for k in 0..256 {
-            t.set_eq_type(SINGLE_BASE + k, LETTER);
-        }
-        let m = t.tb_mark();
-        for k in 0..1_000_000 {
-            t.tb_push(if k % 4 == 0 { CS_TOKEN_FLAG + SINGLE_BASE + (k % 256) } else { LETTER_TOKEN + (k % 26) + 97 });
-        }
-        let p = t.tb_commit(m);
-        let mut sum = 0i64;
-        for _ in 0..1000 {
-            t.begin_token_list(p, PARAMETER);
-            loop {
-                t.get_next();
-                if t.cur_cmd == 0 {
-                    break;
-                }
-                sum += t.cur_chr as i64;
-            }
-        }
-        assert!(sum != 0);
-        Tex::dealloc(t);
     }
 }

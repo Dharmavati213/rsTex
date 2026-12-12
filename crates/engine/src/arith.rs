@@ -4,22 +4,13 @@
 //! hold Arch's value in a local `i64`, and the rest is literal in `i32`, with negate and the like wrapping as on the official one.
 #![forbid(unsafe_code)]
 #![deny(unreachable_patterns, unused_variables)]
-#![allow(non_snake_case, unused_mut, unused_imports, dead_code)]
+#![allow(non_snake_case, unused_mut, unused_imports)]
 
 use crate::access::*;
 use crate::consts::*;
 use crate::host::*;
 use crate::raw::*;
 use crate::state::*;
-
-crate::pod_struct! {
-    /// POD state private to this module.  Add fields here, not to state.rs.
-    pub struct Vars {}
-}
-
-/// Non-POD state private to this module, in `self.host`.  Rarely needed.
-#[derive(Default)]
-pub struct HVars {}
 
 impl Tex {
     /// §100
@@ -154,28 +145,6 @@ impl Tex {
         } else {
             self.remainder = -(v % d) as i32;
             self.store32(-u)
-        }
-    }
-
-    /// §108
-    pub fn badness(&mut self, t: i32, s: i32) -> i32 {
-        if t == 0 {
-            0
-        } else if s <= 0 {
-            INF_BAD
-        } else {
-            let r = if t <= 7230584 {
-                (t * 297) / s
-            } else if s >= 1663497 {
-                t / (s / 297)
-            } else {
-                t
-            };
-            if r > 1290 {
-                INF_BAD
-            } else {
-                (r * r * r + 0o400000) / 0o1000000
-            }
         }
     }
 

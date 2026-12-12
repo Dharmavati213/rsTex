@@ -1,20 +1,4 @@
-//! Native tikz-cd: diagram geometry from `docs/TIKZCD-SPEC.md`.  No engine dependency.
-//!
-//! A [`Diagram`] is a reusable workspace.  Its life for one diagram:
-//!
-//! 1. [`Diagram::parse`] takes the text after `\begin{tikzcd}`, the ambient [`FontParams`] and a [`Policy`], and either
-//!    fills in the cells, arrows and labels, or returns [`Unsupported`].  Unsupported is the caller's cue to run real
-//!    PGF; it is never a partial answer.
-//! 2. The caller typesets [`Diagram::cells`] and [`Diagram::labels`] and measures them.
-//! 3. [`Diagram::layout`] computes everything in spec sections 7 to 12 into a backend-neutral [`DrawList`].
-//! 4. [`pdf::emit`] writes PDF operators in the form pgf writes them, or [`svg::emit`] an SVG.
-//!
-//! All lengths at the interface are TeX points in `f64`, picture coordinates with y up, and each is a whole number of
-//! scaled points, so nothing has rounded on the way out.  Inside, the arithmetic is PGF's own, in scaled points with its
-//! truncation at every step (pgfmath.rs): the box a diagram gets must be the box real PGF computes, to the scaled point.
-//! After the first diagram of a given size nothing here allocates: all storage is in vectors that keep their capacity.
-//!
-//! Same output bytes on every platform: only integers, once the input is read.
+//! Native tikz-cd geometry and PDF/SVG output.
 #![forbid(unsafe_code)]
 
 mod color;
@@ -45,20 +29,14 @@ pub use scan::Span;
 pub use spec::{Anchor, CellSpec, Dash, LabelFont, LabelSpec, NextCell, NoUserKeys, Opt, Unsupported, UserKey, UserKeys};
 pub use tips::TipForm;
 
-/// The crate's version, for the command-line tool.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The ambient font's parameters, in points (spec section 4).  They are read in the ambient font; `font=` inside a cell
-/// or a label does not change them.
+/// Ambient font parameters in points (spec §4).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct FontParams {
-    /// `\fontdimen5` of the current text font.
     pub ex: f64,
-    /// `\fontdimen6` of the same font.
     pub em: f64,
-    /// `\fontdimen8\textfont3`, the rule thickness: the arrows' line width.
     pub rt: f64,
-    /// `\fontdimen22\textfont2`, the axis height.
     pub ax: f64,
 }
 
@@ -67,17 +45,8 @@ impl FontParams {
     pub const ARTICLE_10PT: FontParams = FontParams { ex: 4.30554, em: 10.00002, rt: 0.39998, ax: 2.5 };
 }
 
-/// A font parameter in scaled points.
 #[inline]
-pub(crate) fn font_sp(v: f64) -> pgfmath::Sp {
-    geom::sp(v)
-}
+pub(crate) fn font_sp(v: f64) -> pgfmath::Sp { geom::sp(v) }
 
-/// A box a backend asks the caller to place.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum BoxRef {
-    /// Index into [`Diagram::cells`].
-    Cell(u32),
-    /// Index into [`Diagram::labels`].
-    Label(u32),
-}
+pub enum BoxRef { Cell(u32), Label(u32) }

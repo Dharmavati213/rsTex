@@ -3,7 +3,6 @@
 //! NULL=0, MEM_BOT=0, MIN_HALFWORD=0, MAX_QUARTERWORD=0xFFFF, HASH_SIZE=0, NULL_LIST above BUF_CAP.
 //! Generated file; do not edit by hand.
 #![forbid(unsafe_code)]
-#![allow(dead_code)]
 
 /// WEB's own value of max_quarterword.  The semantic limits at §296 (grouping levels),
 /// §973-974 (spans) and §1298 (replace count) are observable, so they use this value,
@@ -22,60 +21,18 @@ pub const MEM_TOP: i32 = 33554431;
 
 // [1] Introduction
 pub const ETEX_VERSION: i32 = 2; // §2
-/// §2
-pub const ETEX_REVISION: &[u8] = b".6";
-/// §2
-pub const ETEX_VERSION_STRING: &[u8] = b"-2.6";
-/// §2
-pub const ETEX_BANNER: &[u8] = b"This is e-TeX, Version 3.141592653-2.6";
+pub const ETEX_REVISION: &[u8] = b".6"; // §2
 pub const PDFTEX_VERSION: i32 = 140; // §2
-/// §2
-pub const PDFTEX_REVISION: &[u8] = b"29";
-/// §2
-pub const PDFTEX_VERSION_STRING: &[u8] = b"-1.40.29";
-/// §2
-pub const PDFTEX_BANNER: &[u8] = b"This is pdfTeX, Version 3.141592653-2.6-1.40.29";
-/// §2
-pub const TEX_BANNER_K: &[u8] = b"This is TeXk, Version 3.141592653";
-/// §2
-pub const TEX_BANNER: &[u8] = b"This is TeX, Version 3.141592653";
-/// §2
-pub const BANNER: &[u8] = b"This is pdfTeX, Version 3.141592653-2.6-1.40.29";
+pub const PDFTEX_REVISION: &[u8] = b"29"; // §2
+pub const BANNER: &[u8] = b"This is pdfTeX, Version 3.141592653-2.6-1.40.29"; // §2
 pub const TEXXET_CODE: i32 = 0; // §2
 pub const ETEX_STATES: i32 = 1; // §2
-pub const START_OF_TEX: i32 = 1; // §6
-pub const FINAL_END: i32 = 9999; // §6
 pub const SSUP_ERROR_LINE: i32 = 255; // §11
-pub const SSUP_MAX_STRINGS: i32 = 2097151; // §11
-pub const SSUP_TRIE_OPCODE: i32 = 65535; // §11
-pub const SSUP_TRIE_SIZE: i32 = 4194303; // §11
-pub const SSUP_HYPH_SIZE: i32 = 65535; // §11
-pub const IINF_HYPHEN_SIZE: i32 = 610; // §11
 pub const MAX_FONT_MAX: i32 = 9000; // §11
 pub const FONT_BASE: i32 = 0; // §11
 pub const HASH_SIZE: i32 = 0; // §12
 pub const HASH_PRIME: i32 = 8501; // §12
 pub const HYPH_PRIME: i32 = 607; // §12
-pub const EXIT: i32 = 10; // §15
-pub const RESTART: i32 = 20; // §15
-pub const RESWITCH: i32 = 21; // §15
-pub const CONTINUE: i32 = 22; // §15
-pub const DONE: i32 = 30; // §15
-pub const DONE1: i32 = 31; // §15
-pub const DONE2: i32 = 32; // §15
-pub const DONE3: i32 = 33; // §15
-pub const DONE4: i32 = 34; // §15
-pub const DONE5: i32 = 35; // §15
-pub const DONE6: i32 = 36; // §15
-pub const FOUND: i32 = 40; // §15
-pub const FOUND1: i32 = 41; // §15
-pub const FOUND2: i32 = 42; // §15
-pub const NOT_FOUND: i32 = 45; // §15
-pub const NOT_FOUND1: i32 = 46; // §15
-pub const NOT_FOUND2: i32 = 47; // §15
-pub const NOT_FOUND3: i32 = 48; // §15
-pub const NOT_FOUND4: i32 = 49; // §15
-pub const COMMON_ENDING: i32 = 50; // §15
 pub const EMPTY: i32 = 0; // §16
 
 // [2] The character set
@@ -92,7 +49,6 @@ pub const LOG_ONLY: i32 = 18; // §54
 pub const TERM_AND_LOG: i32 = 19; // §54
 pub const PSEUDO: i32 = 20; // §54
 pub const NEW_STRING: i32 = 21; // §54
-pub const MAX_SELECTOR: i32 = 21; // §54
 
 // [6] Reporting errors
 pub const BATCH_MODE: i32 = 0; // §73
@@ -154,7 +110,6 @@ pub const WHATSIT_NODE: i32 = 8; // §164
 pub const MATH_NODE: i32 = 9; // §165
 pub const BEFORE: i32 = 0; // §165
 pub const AFTER: i32 = 1; // §165
-pub const M_CODE: i32 = 2; // §165
 pub const BEGIN_M_CODE: i32 = 2; // §165
 pub const END_M_CODE: i32 = 3; // §165
 pub const L_CODE: i32 = 4; // §165
@@ -217,7 +172,6 @@ pub const OMIT_TEMPLATE: i32 = 16777234; // §180
 pub const NULL_LIST: i32 = 16777232; // §180
 pub const LIG_TRICK: i32 = 33554419; // §180
 pub const GARBAGE: i32 = 33554419; // §180
-pub const BACKUP_HEAD: i32 = 33554418; // §180
 pub const PRE_ADJUST_HEAD: i32 = 33554417; // §180
 pub const HI_MEM_STAT_MIN: i32 = 33554417; // §180
 pub const HI_MEM_STAT_USAGE: i32 = 15; // §180
@@ -411,7 +365,6 @@ pub const PAR_FILL_SKIP_CODE: i32 = 14; // §242
 pub const THIN_MU_SKIP_CODE: i32 = 15; // §242
 pub const MED_MU_SKIP_CODE: i32 = 16; // §242
 pub const THICK_MU_SKIP_CODE: i32 = 17; // §242
-pub const GLUE_PARS: i32 = 18; // §242
 pub const SKIP_BASE: i32 = 11646; // §242
 pub const MU_SKIP_BASE: i32 = 11902; // §242
 pub const LOCAL_BASE: i32 = 12158; // §242
@@ -425,16 +378,11 @@ pub const EVERY_VBOX_LOC: i32 = 12164; // §248
 pub const EVERY_JOB_LOC: i32 = 12165; // §248
 pub const EVERY_CR_LOC: i32 = 12166; // §248
 pub const ERR_HELP_LOC: i32 = 12167; // §248
-pub const TEX_TOKS: i32 = 12168; // §248
-pub const PDFTEX_FIRST_LOC: i32 = 12168; // §248
 pub const PDF_PAGES_ATTR_LOC: i32 = 12168; // §248
 pub const PDF_PAGE_ATTR_LOC: i32 = 12169; // §248
 pub const PDF_PAGE_RESOURCES_LOC: i32 = 12170; // §248
 pub const PDF_PK_MODE_LOC: i32 = 12171; // §248
-pub const PDF_TOKS: i32 = 12172; // §248
-pub const ETEX_TOKS_BASE: i32 = 12172; // §248
 pub const EVERY_EOF_LOC: i32 = 12172; // §248
-pub const ETEX_TOKS: i32 = 12173; // §248
 pub const TOKS_BASE: i32 = 12173; // §248
 pub const ETEX_PEN_BASE: i32 = 12429; // §248
 pub const INTER_LINE_PENALTIES_LOC: i32 = 12429; // §248
@@ -450,7 +398,6 @@ pub const LC_CODE_BASE: i32 = 12994; // §248
 pub const UC_CODE_BASE: i32 = 13250; // §248
 pub const SF_CODE_BASE: i32 = 13506; // §248
 pub const MATH_CODE_BASE: i32 = 13762; // §248
-pub const CHAR_SUB_CODE_BASE: i32 = 14018; // §248
 pub const INT_BASE: i32 = 14274; // §248
 pub const NULL_FONT: i32 = 0; // §250
 pub const VAR_CODE: i32 = 28672; // §250
@@ -509,16 +456,12 @@ pub const LEFT_HYPHEN_MIN_CODE: i32 = 51; // §254
 pub const RIGHT_HYPHEN_MIN_CODE: i32 = 52; // §254
 pub const HOLDING_INSERTS_CODE: i32 = 53; // §254
 pub const ERROR_CONTEXT_LINES_CODE: i32 = 54; // §254
-pub const TEX_INT_PARS: i32 = 55; // §254
-pub const WEB2C_INT_BASE: i32 = 55; // §254
 pub const CHAR_SUB_DEF_MIN_CODE: i32 = 55; // §254
 pub const CHAR_SUB_DEF_MAX_CODE: i32 = 56; // §254
 pub const TRACING_CHAR_SUB_DEF_CODE: i32 = 57; // §254
 pub const TRACING_STACK_LEVELS_CODE: i32 = 58; // §254
 pub const PARTOKEN_CONTEXT_CODE: i32 = 59; // §254
 pub const SHOW_STREAM_CODE: i32 = 60; // §254
-pub const WEB2C_INT_PARS: i32 = 61; // §254
-pub const PDFTEX_FIRST_INTEGER_CODE: i32 = 61; // §254
 pub const PDF_OUTPUT_CODE: i32 = 61; // §254
 pub const PDF_COMPRESS_LEVEL_CODE: i32 = 62; // §254
 pub const PDF_DECIMAL_DIGITS_CODE: i32 = 63; // §254
@@ -557,7 +500,6 @@ pub const PDF_OMIT_INFO_DICT_CODE: i32 = 95; // §254
 pub const PDF_OMIT_PROCSET_CODE: i32 = 96; // §254
 pub const PDF_PTEX_USE_UNDERSCORE_CODE: i32 = 97; // §254
 pub const PDF_INT_PARS: i32 = 98; // §254
-pub const ETEX_INT_BASE: i32 = 98; // §254
 pub const TRACING_ASSIGNS_CODE: i32 = 98; // §254
 pub const TRACING_GROUPS_CODE: i32 = 99; // §254
 pub const TRACING_IFS_CODE: i32 = 100; // §254
@@ -569,9 +511,7 @@ pub const SAVING_VDISCARDS_CODE: i32 = 105; // §254
 pub const SAVING_HYPH_CODES_CODE: i32 = 106; // §254
 pub const IGNORE_PRIMITIVE_ERROR_CODE: i32 = 107; // §254
 pub const ETEX_STATE_CODE: i32 = 108; // §254
-pub const ETEX_INT_PARS: i32 = 109; // §254
 pub const SYNCTEX_CODE: i32 = 109; // §254
-pub const INT_PARS: i32 = 110; // §254
 pub const COUNT_BASE: i32 = 14384; // §254
 pub const DEL_CODE_BASE: i32 = 14640; // §254
 pub const DIMEN_BASE: i32 = 14896; // §254
@@ -596,7 +536,6 @@ pub const HANG_INDENT_CODE: i32 = 17; // §265
 pub const H_OFFSET_CODE: i32 = 18; // §265
 pub const V_OFFSET_CODE: i32 = 19; // §265
 pub const EMERGENCY_STRETCH_CODE: i32 = 20; // §265
-pub const PDFTEX_FIRST_DIMEN_CODE: i32 = 21; // §265
 pub const PDF_H_ORIGIN_CODE: i32 = 21; // §265
 pub const PDF_V_ORIGIN_CODE: i32 = 22; // §265
 pub const PDF_PAGE_WIDTH_CODE: i32 = 23; // §265
@@ -610,8 +549,6 @@ pub const PDF_EACH_LINE_HEIGHT_CODE: i32 = 30; // §265
 pub const PDF_EACH_LINE_DEPTH_CODE: i32 = 31; // §265
 pub const PDF_IGNORED_DIMEN_CODE: i32 = 32; // §265
 pub const PDF_PX_DIMEN_CODE: i32 = 33; // §265
-pub const PDFTEX_LAST_DIMEN_CODE: i32 = 33; // §265
-pub const DIMEN_PARS: i32 = 34; // §265
 pub const SCALED_BASE: i32 = 14930; // §265
 pub const EQTB_SIZE: i32 = 15185; // §265
 
@@ -644,7 +581,6 @@ pub const MATH_CHOICE_GROUP: i32 = 13; // §291
 pub const SEMI_SIMPLE_GROUP: i32 = 14; // §291
 pub const MATH_SHIFT_GROUP: i32 = 15; // §291
 pub const MATH_LEFT_GROUP: i32 = 16; // §291
-pub const MAX_GROUP_CODE: i32 = 16; // §291
 
 // [20] Token lists
 pub const CS_TOKEN_FLAG: i32 = 4095; // §311
@@ -687,13 +623,10 @@ pub const EVERY_VBOX_TEXT: i32 = 11; // §329
 pub const EVERY_JOB_TEXT: i32 = 12; // §329
 pub const EVERY_CR_TEXT: i32 = 13; // §329
 pub const MARK_TEXT: i32 = 14; // §329
-pub const ETEX_TEXT_OFFSET: i32 = 12153; // §329
 pub const EVERY_EOF_TEXT: i32 = 19; // §329
 pub const WRITE_TEXT: i32 = 20; // §329
 
 // [24] Getting the next token
-pub const SWITCH: i32 = 25; // §363
-pub const START_CS: i32 = 26; // §363
 pub const NO_EXPAND_FLAG: i32 = 257; // §380
 
 // [25] Expanding the next token
@@ -714,7 +647,6 @@ pub const TOK_VAL: i32 = 5; // §436
 pub const LAST_NODE_TYPE_CODE: i32 = 3; // §442
 pub const INPUT_LINE_NO_CODE: i32 = 4; // §442
 pub const BADNESS_CODE: i32 = 5; // §442
-pub const PDFTEX_FIRST_RINT_CODE: i32 = 6; // §442
 pub const PDFTEX_VERSION_CODE: i32 = 6; // §442
 pub const PDF_LAST_OBJ_CODE: i32 = 7; // §442
 pub const PDF_LAST_XFORM_CODE: i32 = 8; // §442
@@ -729,8 +661,6 @@ pub const ELAPSED_TIME_CODE: i32 = 16; // §442
 pub const PDF_SHELL_ESCAPE_CODE: i32 = 17; // §442
 pub const RANDOM_SEED_CODE: i32 = 18; // §442
 pub const PDF_LAST_LINK_CODE: i32 = 19; // §442
-pub const PDFTEX_LAST_ITEM_CODES: i32 = 19; // §442
-pub const ETEX_INT: i32 = 20; // §442
 pub const ETEX_DIM: i32 = 28; // §442
 pub const ETEX_GLUE: i32 = 37; // §442
 pub const ETEX_MU: i32 = 38; // §442
@@ -745,8 +675,6 @@ pub const INFINITY: i32 = 2147483647; // §471
 pub const ZERO_TOKEN: i32 = 3120; // §471
 pub const A_TOKEN: i32 = 2881; // §471
 pub const OTHER_A_TOKEN: i32 = 3137; // §471
-pub const ATTACH_FRACTION: i32 = 88; // §474
-pub const ATTACH_SIGN: i32 = 89; // §474
 pub const DEFAULT_RULE: i32 = 26214; // §489
 
 // [27] Building token lists
@@ -755,11 +683,8 @@ pub const ROMAN_NUMERAL_CODE: i32 = 1; // §494
 pub const STRING_CODE: i32 = 2; // §494
 pub const MEANING_CODE: i32 = 3; // §494
 pub const FONT_NAME_CODE: i32 = 4; // §494
-pub const ETEX_CONVERT_BASE: i32 = 5; // §494
 pub const ETEX_REVISION_CODE: i32 = 5; // §494
-pub const ETEX_CONVERT_CODES: i32 = 6; // §494
 pub const EXPANDED_CODE: i32 = 6; // §494
-pub const PDFTEX_FIRST_EXPAND_CODE: i32 = 7; // §494
 pub const PDFTEX_REVISION_CODE: i32 = 7; // §494
 pub const PDFTEX_BANNER_CODE: i32 = 8; // §494
 pub const PDF_FONT_NAME_CODE: i32 = 9; // §494
@@ -786,7 +711,6 @@ pub const UNIFORM_DEVIATE_CODE: i32 = 29; // §494
 pub const NORMAL_DEVIATE_CODE: i32 = 30; // §494
 pub const PDF_INSERT_HT_CODE: i32 = 31; // §494
 pub const PDF_XIMAGE_BBOX_CODE: i32 = 32; // §494
-pub const PDFTEX_CONVERT_CODES: i32 = 33; // §494
 pub const JOB_NAME_CODE: i32 = 33; // §494
 pub const CLOSED: i32 = 2; // §506
 pub const JUST_OPEN: i32 = 1; // §506
@@ -818,13 +742,9 @@ pub const ELSE_CODE: i32 = 3; // §515
 pub const OR_CODE: i32 = 4; // §515
 
 // [29] File names
-pub const FORMAT_AREA_LENGTH: i32 = 0; // §546
 pub const FORMAT_EXT_LENGTH: i32 = 4; // §546
-/// §546
-pub const FORMAT_EXTENSION: &[u8] = b".fmt";
 
 // [30] Font metric data
-pub const NO_TAG: i32 = 0; // §570
 pub const LIG_TAG: i32 = 1; // §570
 pub const LIST_TAG: i32 = 2; // §570
 pub const EXT_TAG: i32 = 3; // §570
@@ -832,7 +752,6 @@ pub const STOP_FLAG: i32 = 128; // §571
 pub const KERN_FLAG: i32 = 128; // §571
 pub const SLANT_CODE: i32 = 1; // §573
 pub const SPACE_CODE: i32 = 2; // §573
-pub const SPACE_STRETCH_CODE: i32 = 3; // §573
 pub const SPACE_SHRINK_CODE: i32 = 4; // §573
 pub const X_HEIGHT_CODE: i32 = 5; // §573
 pub const QUAD_CODE: i32 = 6; // §573
@@ -840,7 +759,6 @@ pub const EXTRA_SPACE_CODE: i32 = 7; // §573
 pub const NON_CHAR: i32 = 256; // §575
 pub const NON_ADDRESS: i32 = 0; // §575
 pub const KERN_BASE_OFFSET: i32 = 32768; // §583
-pub const BAD_TFM: i32 = 11; // §586
 
 // [31] Device-independent file format
 pub const SET_CHAR_0: i32 = 0; // §613
@@ -887,9 +805,6 @@ pub const REVERSED: i32 = 1; // §643
 pub const DLIST: i32 = 2; // §643
 pub const LEFT_TO_RIGHT: i32 = 0; // §643
 pub const RIGHT_TO_LEFT: i32 = 1; // §643
-pub const MOVE_PAST: i32 = 13; // §647
-pub const FIN_RULE: i32 = 14; // §647
-pub const NEXT_P: i32 = 15; // §647
 
 // [32b] pdfTeX output low-level subroutines
 pub const NO_ZIP: i32 = 0; // §680
@@ -917,7 +832,6 @@ pub const SET_ORIGIN: i32 = 0; // §695
 pub const DIRECT_PAGE: i32 = 1; // §695
 pub const DIRECT_ALWAYS: i32 = 2; // §695
 pub const SCAN_SPECIAL: i32 = 3; // §695
-pub const PDF_COLORSTACK_NODE_SIZE: i32 = 3; // §695
 pub const PDF_COLORSTACK_SETTER_NODE_SIZE: i32 = 3; // §695
 pub const PDF_COLORSTACK_GETTER_NODE_SIZE: i32 = 2; // §695
 pub const COLORSTACK_SET: i32 = 0; // §695
@@ -958,11 +872,9 @@ pub const SNAP_NODE_SIZE: i32 = 3; // §695
 pub const NEW_FONT_TYPE: i32 = 0; // §703
 pub const VIRTUAL_FONT_TYPE: i32 = 1; // §703
 pub const REAL_FONT_TYPE: i32 = 2; // §703
-pub const SUBST_FONT_TYPE: i32 = 3; // §703
 /// §705
 pub const NON_EXISTENT_PATH: &[u8] = b"///...";
 pub const VF_MAX_PACKET_LENGTH: i32 = 10000; // §710
-pub const DO_CHAR: i32 = 70; // §710
 pub const LONG_CHAR: i32 = 242; // §710
 pub const VF_ID: i32 = 202; // §710
 pub const PUT1: i32 = 133; // §710
@@ -972,7 +884,6 @@ pub const EXACTLY: i32 = 0; // §816
 pub const ADDITIONAL: i32 = 1; // §816
 pub const CAL_EXPAND_RATIO: i32 = 2; // §823
 pub const SUBST_EX_FONT: i32 = 3; // §823
-pub const SUBSTITUTED: i32 = 3; // §823
 
 // [34] Data structures for math mode
 pub const NOAD_SIZE: i32 = 4; // §857
@@ -1020,10 +931,6 @@ pub const TOTAL_MATHSY_PARAMS: i32 = 22; // §876
 pub const TOTAL_MATHEX_PARAMS: i32 = 13; // §877
 
 // [36] Typesetting math formulas
-pub const DONE_WITH_NOAD: i32 = 80; // §902
-pub const DONE_WITH_NODE: i32 = 81; // §902
-pub const CHECK_DIMENSIONS: i32 = 82; // §902
-pub const DELETE_Q: i32 = 83; // §902
 /// §940
 pub const MATH_SPACING: &[u8] = b"0234000122*4000133**3**344*0400400*000000234000111*1111112341011";
 
@@ -1047,12 +954,9 @@ pub const LAST_ACTIVE: i32 = 33554424; // §995
 pub const PASSIVE_NODE_SIZE: i32 = 2; // §997
 pub const DELTA_NODE_SIZE: i32 = 9; // §998
 pub const DELTA_NODE: i32 = 2; // §998
-pub const DEACTIVATE: i32 = 60; // §1005
 pub const AWFUL_BAD: i32 = 1073741823; // §1009
 
 // [44] Breaking vertical lists into pages
-pub const DISCARD_OR_MOVE: i32 = 60; // §1145
-pub const UPDATE_HEIGHTS: i32 = 90; // §1147
 pub const DEPLORABLE: i32 = 100000; // §1151
 
 // [45] The page builder
@@ -1061,17 +965,6 @@ pub const BOX_THERE: i32 = 2; // §1157
 pub const PAGE_INS_NODE_SIZE: i32 = 4; // §1158
 pub const INSERTING: i32 = 0; // §1158
 pub const SPLIT_UP: i32 = 1; // §1158
-pub const CONTRIBUTE: i32 = 80; // §1171
-
-// [46] The chief executive
-pub const BIG_SWITCH: i32 = 60; // §1207
-pub const MAIN_LOOP: i32 = 70; // §1207
-pub const MAIN_LOOP_WRAPUP: i32 = 80; // §1207
-pub const MAIN_LOOP_MOVE: i32 = 90; // §1207
-pub const MAIN_LOOP_MOVE_LIG: i32 = 95; // §1207
-pub const MAIN_LOOP_LOOKAHEAD: i32 = 100; // §1207
-pub const MAIN_LIG_LOOP: i32 = 110; // §1207
-pub const APPEND_NORMAL_SPACE: i32 = 120; // §1207
 
 // [47] Building boxes and lists
 pub const FIL_CODE: i32 = 0; // §1236
@@ -1109,12 +1002,6 @@ pub const SHOW_CODE: i32 = 0; // §1469
 pub const SHOW_BOX_CODE: i32 = 1; // §1469
 pub const SHOW_THE_CODE: i32 = 2; // §1469
 pub const SHOW_LISTS_CODE: i32 = 3; // §1469
-
-// [50] Dumping and undumping the tables
-pub const BAD_FMT: i32 = 6666; // §1481
-
-// [52] Debugging
-pub const BREAKPOINT: i32 = 888; // §1518
 
 // [53] Extensions
 pub const WRITE_NODE_SIZE: i32 = 2; // §1521
@@ -1208,7 +1095,6 @@ pub const EXPR_MULT: i32 = 3; // §1783
 pub const EXPR_DIV: i32 = 4; // §1783
 pub const EXPR_SCALE: i32 = 5; // §1783
 pub const EXPR_NODE_SIZE: i32 = 4; // §1788
-pub const TOO_BIG: i32 = 88; // §1799
 pub const GLUE_STRETCH_ORDER_CODE: i32 = 26; // §1801
 pub const GLUE_SHRINK_ORDER_CODE: i32 = 27; // §1801
 pub const GLUE_STRETCH_CODE: i32 = 35; // §1801
@@ -1232,13 +1118,10 @@ pub const DESTROY_MARKS: i32 = 3; // §1825
 pub const ACTIVE_NODE_SIZE_EXTENDED: i32 = 5; // §1842
 
 // @<Constants in the outer block@>
-pub const HASH_OFFSET: i32 = 0;
 pub const TRIE_OP_SIZE: i32 = 35111;
 pub const NEG_TRIE_OP_SIZE: i32 = -35111;
 pub const MIN_TRIE_OP: i32 = 0;
 pub const MAX_TRIE_OP: i32 = 65535;
-pub const INF_MEM_BOT: i32 = 0;
-pub const SUP_MEM_BOT: i32 = 1;
 pub const INF_MAIN_MEMORY: i32 = 3000;
 pub const SUP_MAIN_MEMORY: i32 = 256000000;
 pub const INF_TRIE_SIZE: i32 = 8000;
@@ -1275,8 +1158,6 @@ pub const SUP_HASH_EXTRA: i32 = 2097151;
 pub const INF_HASH_EXTRA: i32 = 0;
 pub const SUP_HYPH_SIZE: i32 = 65535;
 pub const INF_HYPH_SIZE: i32 = 610;
-pub const INF_EXPAND_DEPTH: i32 = 10;
-pub const SUP_EXPAND_DEPTH: i32 = 10000000;
 pub const INF_PDF_MEM_SIZE: i32 = 10000;
 pub const SUP_PDF_MEM_SIZE: i32 = 10000000;
 pub const PDF_OP_BUF_SIZE: i32 = 16384;
