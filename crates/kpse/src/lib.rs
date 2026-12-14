@@ -56,7 +56,6 @@ pub struct Kpse {
     pub(crate) program_name: Vec<u8>,
     invocation_name: Vec<u8>,
     pub(crate) process_env: bool,
-    env_copy: std::cell::OnceCell<Vec<(Vec<u8>, Vec<u8>)>>,
     local: Vec<(Vec<u8>, Vec<u8>)>,
     pub(crate) tree: Tree,
     pub(crate) cnf: HashMap<Vec<u8>, Vec<u8>>,
@@ -72,6 +71,7 @@ pub struct Kpse {
     pub(crate) index_racy_ns: u64,
     pub(crate) env_log: std::cell::RefCell<Option<Vec<(Vec<u8>, Option<Vec<u8>>)>>>,
     pub(crate) db_state: DbState,
+    pub(crate) db_gen: u64,
     pub(crate) db_added: Vec<(Vec<u8>, Vec<u8>)>,
     pub(crate) alias: Option<HashMap<Vec<u8>, Vec<Vec<u8>>>>,
     pub(crate) elt_cache: HashMap<Vec<u8>, usize>,
@@ -80,6 +80,7 @@ pub struct Kpse {
     pub(crate) map_files: Vec<Vec<u8>>,
     pub(crate) casefold_memo: Option<bool>,
     pub(crate) try_std_ext_memo: Option<bool>,
+    pub(crate) nlink_for_leaf_memo: Option<bool>,
     pub(crate) db_casefold: bool,
     pub(crate) recorded: Vec<Vec<u8>>,
     pub(crate) dir_scans: u64,
@@ -88,6 +89,11 @@ pub struct Kpse {
     pub(crate) known: search::Known,
     pub(crate) list_filters: Vec<search::ListFilter>,
     pub(crate) moment_held: u32,
+    pub(crate) lookup_gen: u64,
+    pub(crate) lookup_cache_key: (u64, u64),
+    pub(crate) lookup_cache: HashMap<(i32, Vec<u8>, bool, bool), Vec<Vec<u8>>>,
+    pub(crate) db_dir_cache_gen: u64,
+    pub(crate) db_dir_cache: HashMap<Vec<u8>, Vec<u32>>,
     warnings: Vec<Vec<u8>>,
     said: usize,
     pub(crate) make: Vec<glyph::MakeInfo>,
@@ -120,14 +126,16 @@ impl Kpse {
         local.append(&mut cfg.vars);
         Kpse {
             program_name: cfg.program_name, invocation_name: cfg.invocation_name, process_env: cfg.process_env,
-            env_copy: std::cell::OnceCell::new(), local, tree, cnf: HashMap::new(), cnf_read: false, doing_cnf_init: false,
+            local, tree, cnf: HashMap::new(), cnf_read: false, doing_cnf_init: false,
             followup_search: false, expansions: Vec::new(), formats: vec![None; KPSE_LAST_FORMAT as usize],
             override_paths: vec![None; KPSE_LAST_FORMAT as usize], index: None, index_used: false, index_path: None,
-            index_racy_ns: 2_000_000_000, env_log: std::cell::RefCell::new(None), db_state: DbState::NotLoaded,
+            index_racy_ns: 2_000_000_000, env_log: std::cell::RefCell::new(None), db_state: DbState::NotLoaded, db_gen: 1,
             db_added: Vec::new(), alias: None, elt_cache: HashMap::new(), dir_lists: Vec::new(), map: None,
-            map_files: Vec::new(), casefold_memo: None, try_std_ext_memo: None, db_casefold: cfg.db_casefold,
+            map_files: Vec::new(), casefold_memo: None, try_std_ext_memo: None, nlink_for_leaf_memo: None, db_casefold: cfg.db_casefold,
             recorded: Vec::new(), dir_scans: 0, disk_looks: 0, listed_dirs: HashMap::new(),
-            known: search::Known::new(cfg.process_env), list_filters: Vec::new(), moment_held: 0, warnings: Vec::new(),
+            known: search::Known::new(cfg.process_env), list_filters: Vec::new(), moment_held: 0,
+            lookup_gen: 1, lookup_cache_key: (0, 0), lookup_cache: HashMap::new(),
+            db_dir_cache_gen: 0, db_dir_cache: HashMap::new(), warnings: Vec::new(),
             said: 0, make: vec![glyph::MakeInfo::default(); KPSE_LAST_FORMAT as usize], make_tex_discard_errors: false,
             missfont: None, fallback_resolutions: None,
         }
@@ -143,6 +151,7 @@ impl Kpse {
     pub fn dir_scans(&self) -> u64 { self.dir_scans }
     pub fn index_was_used(&self) -> bool { self.index_used }
     pub fn set_index_racy_window(&mut self, ns: u64) { self.index_racy_ns = ns; }
+    pub(crate) fn clear_warnings(&mut self) { self.warnings.clear(); self.said = 0; }
     pub(crate) fn warnings_len(&self) -> usize { self.warnings.len() }
     pub(crate) fn said(&self) -> usize { self.said }
     pub(crate) fn warnings_since(&self, n: usize) -> Vec<Vec<u8>> { self.warnings[n.min(self.warnings.len())..].to_vec() }
@@ -169,16 +178,21 @@ impl Kpse {
         v
     }
 
-    fn env_sorted(&self) -> &[(Vec<u8>, Vec<u8>)] {
-        self.env_copy.get_or_init(|| { let mut all = sys::environment(); all.sort(); all })
+    pub(crate) fn local_sorted(&self) -> Vec<(&[u8], &[u8])> {
+        let mut entries: Vec<(&[u8], &[u8])> = Vec::with_capacity(self.local.len());
+        for (k, v) in self.local.iter().rev() {
+            if !entries.iter().any(|(ek, _)| file_str_eq(ek, k)) {
+                entries.push((k.as_slice(), v.as_slice()));
+            }
+        }
+        entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        entries
     }
 
     pub(crate) fn getenv_now(&self, name: &[u8]) -> Option<Vec<u8>> {
         if let Some((_, v)) = self.local.iter().rev().find(|(k, _)| file_str_eq(k, name)) { return Some(v.clone()); }
         if !self.process_env { return None; }
-        if DOSISH { return sys::getenv(name); }
-        let env = self.env_sorted();
-        env.binary_search_by(|(k, _)| k.as_slice().cmp(name)).ok().map(|i| env[i].1.clone())
+        sys::getenv(name)
     }
 
     pub(crate) fn getenv_nonempty_into(&self, name: &[u8], out: &mut Vec<u8>) -> bool {
@@ -188,9 +202,7 @@ impl Kpse {
             return true;
         }
         if !self.process_env { return false; }
-        if DOSISH { return sys::getenv(name).filter(|v| !v.is_empty()).is_some_and(|v| { out.extend_from_slice(&v); true }); }
-        let env = self.env_sorted();
-        env.binary_search_by(|(k, _)| k.as_slice().cmp(name)).ok().is_some_and(|i| !env[i].1.is_empty() && { out.extend_from_slice(&env[i].1); true })
+        sys::getenv(name).filter(|v| !v.is_empty()).is_some_and(|v| { out.extend_from_slice(&v); true })
     }
 
     pub fn write_var_values(&mut self, names: &[&[u8]], out: &mut Vec<u8>) {
@@ -223,12 +235,16 @@ impl Kpse {
         }
         self.casefold_memo = None;
         self.try_std_ext_memo = None;
+        self.nlink_for_leaf_memo = None;
+        self.lookup_gen += 1;
     }
 
     pub fn cnf_line_env_progname(&mut self, line: &[u8]) {
         if let Err(msg) = self.do_line(line, true) { self.warn(&[b"command line (kpathsea): ", msg.as_bytes(), b" in argument: ", line].concat()); }
         self.casefold_memo = None;
         self.try_std_ext_memo = None;
+        self.nlink_for_leaf_memo = None;
+        self.lookup_gen += 1;
     }
 
     pub fn set_program_name(&mut self, progname: &[u8]) {
@@ -237,6 +253,8 @@ impl Kpse {
         self.set_var(b"progname", progname);
         self.casefold_memo = None;
         self.try_std_ext_memo = None;
+        self.nlink_for_leaf_memo = None;
+        self.lookup_gen += 1;
         for (i, f) in self.formats.iter_mut().enumerate() {
             if i as i32 != KPSE_CNF_FORMAT && i as i32 != KPSE_DB_FORMAT { *f = None; }
         }
@@ -250,6 +268,7 @@ impl Kpse {
         self.set_var(b"MAKETEX_MODE", mode.unwrap_or(b"/"));
         for f in [KPSE_PK_FORMAT, KPSE_GF_FORMAT, KPSE_ANY_GLYPH_FORMAT, KPSE_TFM_FORMAT] { self.override_paths[f as usize] = fonts.clone(); }
         self.override_paths[KPSE_TEX_PS_HEADER_FORMAT as usize] = headers;
+        self.lookup_gen += 1;
     }
 
     fn out_name_ok_1(&mut self, name: &[u8], silent: bool, extended: bool) -> bool {
@@ -373,14 +392,26 @@ pub fn with_global<R>(f: impl FnOnce(&mut Kpse) -> R) -> R {
     f(guard.get_or_insert_with(|| Kpse::new(Config::default())))
 }
 pub fn reset_global() { keep_dirs(); *GLOBAL.lock().unwrap_or_else(|e| e.into_inner()) = None; }
+pub fn reset_for_pass(dirs: &[&[u8]]) -> bool {
+    let mut guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(k) = guard.as_mut() else { return false };
+    if !k.re_record_from_index() { return false; }
+    k.invalidate_dirs(dirs);
+    true
+}
 pub fn keep_dirs() { if let Some(k) = GLOBAL.lock().unwrap_or_else(|e| e.into_inner()).as_mut() { k.keep_dirs(); } }
 pub fn invalidate_dirs(dirs: &[&[u8]]) { if let Some(k) = GLOBAL.lock().unwrap_or_else(|e| e.into_inner()).as_mut() { k.invalidate_dirs(dirs); } }
 
 pub struct OneMoment(());
 pub fn one_moment() -> OneMoment { with_global(Kpse::begin_moment); OneMoment(()) }
 impl Drop for OneMoment { fn drop(&mut self) { if let Some(k) = GLOBAL.lock().unwrap_or_else(|e| e.into_inner()).as_mut() { k.end_moment(); } } }
+pub fn advance_moment() { if let Some(k) = GLOBAL.lock().unwrap_or_else(|e| e.into_inner()).as_mut() { k.advance_moment(); } }
+pub fn db_roots() -> Vec<Vec<u8>> { with_global(|k| k.db_roots().to_vec()) }
 
 pub fn find_file(name: &[u8], format: i32, must_exist: bool) -> Option<Vec<u8>> { with_global(|k| k.find_file(name, format, must_exist)) }
+pub fn find_file_with_warnings(name: &[u8], format: i32, must_exist: bool) -> (Option<Vec<u8>>, Vec<Vec<u8>>) {
+    with_global(|k| (k.find_file(name, format, must_exist), k.take_warnings()))
+}
 pub fn disk_dirs(format: i32) -> Vec<Vec<u8>> { with_global(|k| k.disk_dirs(format)) }
 pub fn table_stamps() -> Vec<(Vec<u8>, Stamp)> { with_global(|k| k.table_stamps()) }
 pub fn invocation_name() -> Vec<u8> { with_global(|k| k.invocation_name().to_vec()) }

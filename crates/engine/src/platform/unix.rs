@@ -277,13 +277,22 @@ pub fn populate_read(p: *mut u8, size: usize) {
 
 /// `super::FileView`.
 pub fn map_file_view(file: &std::fs::File, len: usize) -> *const u8 {
+    map_file_view_flags(file, len, true)
+}
+
+pub fn map_file_view_lazy(file: &std::fs::File, len: usize) -> *const u8 {
+    map_file_view_flags(file, len, false)
+}
+
+fn map_file_view_flags(file: &std::fs::File, len: usize, populate: bool) -> *const u8 {
     use std::os::fd::AsRawFd;
     // SAFETY: a new mapping at an address of the system's choice; the result is checked.
     unsafe {
         #[cfg(target_os = "linux")]
-        let flags = libc::MAP_PRIVATE | libc::MAP_POPULATE;
+        let flags = if populate { libc::MAP_PRIVATE | libc::MAP_POPULATE } else { libc::MAP_PRIVATE };
         #[cfg(not(target_os = "linux"))]
         let flags = libc::MAP_PRIVATE;
+        let _ = populate;
         let q = libc::mmap(core::ptr::null_mut(), len, libc::PROT_READ, flags, file.as_raw_fd(), 0);
         if q == libc::MAP_FAILED { core::ptr::null() } else { q as *const u8 }
     }
@@ -496,15 +505,76 @@ pub fn same_file(a: &[u8], b: &[u8]) -> bool {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub fn file_stat_perm(path: &[u8]) -> Option<(FileStat, u64)> {
+    if path.contains(&0) { return None; }
+    let mut short = [0u8; 384];
+    let long;
+    let p = if path.len() < short.len() {
+        short[..path.len()].copy_from_slice(path);
+        short.as_ptr().cast::<libc::c_char>()
+    } else {
+        long = std::ffi::CString::new(path).ok()?;
+        long.as_ptr()
+    };
+    let mut buf: libc::stat = unsafe { core::mem::zeroed() };
+    if unsafe { libc::stat(p, &mut buf) } != 0 { return None; }
+    let stat = FileStat {
+        size: buf.st_size as u64,
+        mtime: buf.st_mtime as i64,
+        mtime_nsec: buf.st_mtime_nsec as i64,
+        change: (buf.st_ctime as i64).wrapping_mul(1_000_000_000).wrapping_add(buf.st_ctime_nsec as i64),
+        inode: buf.st_ino as u64,
+        regular: (buf.st_mode & libc::S_IFMT) == libc::S_IFREG,
+    };
+    let perm = (buf.st_mode as u64) | ((buf.st_uid as u64) << 32);
+    Some((stat, perm))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn file_stat_perm(path: &[u8]) -> Option<(FileStat, u64)> {
+    std::fs::metadata(path_from_bytes(path)).ok().map(|m| (
+        FileStat {
+            size: m.size(),
+            mtime: m.mtime(),
+            mtime_nsec: m.mtime_nsec(),
+            change: m.ctime() * 1_000_000_000 + m.ctime_nsec(),
+            inode: m.ino(),
+            regular: m.is_file(),
+        },
+        (m.mode() as u64) | ((m.uid() as u64) << 32),
+    ))
+}
+
 pub fn file_stat(path: &[u8]) -> Option<FileStat> {
-    std::fs::metadata(path_from_bytes(path)).ok().map(|m| FileStat {
-        size: m.size(),
-        mtime: m.mtime(),
-        mtime_nsec: m.mtime_nsec(),
-        change: m.ctime() * 1_000_000_000 + m.ctime_nsec(),
-        inode: m.ino(),
-        regular: m.is_file(),
-    })
+    file_stat_perm(path).map(|(s, _)| s)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub fn find_line_end(data: &[u8]) -> Option<usize> {
+    if data.len() < 16 { return None; }
+    use core::arch::x86_64::*;
+    // SAFETY: SSE2 is baseline on x86_64 and we only read within `data[at..at + 16]`.
+    unsafe {
+        let nl = _mm_set1_epi8(b'\n' as i8);
+        let cr = _mm_set1_epi8(b'\r' as i8);
+        let mut at = 0usize;
+        while at + 16 <= data.len() {
+            let v = _mm_loadu_si128(data.as_ptr().add(at).cast());
+            let eq = _mm_or_si128(_mm_cmpeq_epi8(v, nl), _mm_cmpeq_epi8(v, cr));
+            let m = _mm_movemask_epi8(eq) as u32;
+            if m != 0 { return Some(at + m.trailing_zeros() as usize); }
+            at += 16;
+        }
+        let rest = &data[at..];
+        Some(at + rest.iter().position(|&c| c == b'\n' || c == b'\r').unwrap_or(rest.len()))
+    }
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+pub fn find_line_end(_data: &[u8]) -> Option<usize> {
+    None
 }
 
 #[inline(always)]

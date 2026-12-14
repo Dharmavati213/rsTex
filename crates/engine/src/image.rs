@@ -36,7 +36,7 @@
 //!   `v_ext`'s `getllx` values and PNG page group; `v_main`'s banner flag.
 //!
 //! The load overwrites the arena from 0, so nothing may allocate in it before `load_fmt_file`: nothing in `initialize`,
-//! `init_prim`, `init_terminal` or the first line's handling does, and `crates/engine/tests/image.rs` checks `initialize`.
+//! `init_prim`, `init_terminal` or the first line's handling does.
 //!
 //! DROPPED §1483: dump_int and friends: bytes move through `pod_bytes` and `image_bytes`.
 //! DROPPED §1484: undump and friends: the same; §1486's and later range checks are written out.
@@ -490,35 +490,50 @@ impl Tex {
         }
     }
 
-    /// The whole file, to `fmt_file`: `store_fmt_file`'s last step, and public for crates/engine/tests/image.rs.
+    /// The whole file, to `fmt_file`: `store_fmt_file`'s last step.
     pub fn image_write_fmt(&mut self) {
+        static ZEROS: [u8; FMT_ALIGN as usize] = [0u8; FMT_ALIGN as usize];
         let rec = self.image_record();
         let mut slot = core::mem::take(&mut self.host.files[FMT_FILE as usize]);
         if let Slot::Out(o) = &mut slot {
-            o.bytes(&fmt_header());
-            o.bytes(pod_bytes(&rec));
-            // Where each section goes: the table and the extra part come first, and they say so.
             let count = POD_SECTIONS.iter().filter(|s| s.in_format).count();
-            let mut at = o.total + (count * 24 + 8 + self.host.hv.image.extra.len()) as u64;
+            let rec_bytes = pod_bytes(&rec);
+            let mut head = Vec::with_capacity(24 + rec_bytes.len() + count * 24 + 8 + self.host.hv.image.extra.len());
+            head.extend_from_slice(&fmt_header());
+            head.extend_from_slice(rec_bytes);
+            let mut at = o.total + (head.len() + count * 24 + 8 + self.host.hv.image.extra.len()) as u64;
+            let mut ranges: Vec<(usize, usize, usize)> = Vec::with_capacity(count);
+            let mut cur = at;
             for s in POD_SECTIONS.iter().filter(|s| s.in_format) {
                 let (a, b) = (s.live)(self);
-                at += image_padding(at, s.offset + a * s.elem_size, (b - a) * s.elem_size);
-                o.bytes(&(a as u64).to_le_bytes());
-                o.bytes(&(b as u64).to_le_bytes());
-                o.bytes(&at.to_le_bytes());
-                at += ((b - a) * s.elem_size) as u64;
+                let byte_off = s.offset + a * s.elem_size;
+                let byte_len = (b - a) * s.elem_size;
+                let pad = image_padding(cur, byte_off, byte_len);
+                cur += pad;
+                head.extend_from_slice(&(a as u64).to_le_bytes());
+                head.extend_from_slice(&(b as u64).to_le_bytes());
+                head.extend_from_slice(&cur.to_le_bytes());
+                ranges.push((pad as usize, byte_off, byte_len));
+                cur += byte_len as u64;
             }
-            o.bytes(&(self.host.hv.image.extra.len() as u64).to_le_bytes());
-            o.bytes(&self.host.hv.image.extra);
-            for s in POD_SECTIONS.iter().filter(|s| s.in_format) {
-                let (a, b) = (s.live)(self);
-                for _ in 0..image_padding(o.total, s.offset + a * s.elem_size, (b - a) * s.elem_size) { o.byte(0); }
-                // A long section goes straight to the system, and on Windows that fails for pages nothing has touched: a live range may well hold such.
-                let bytes = image_bytes(self, s.offset + a * s.elem_size, (b - a) * s.elem_size);
-                crate::platform::commit_range(bytes.as_ptr().cast_mut(), bytes.len());
-                o.bytes(bytes);
+            head.extend_from_slice(&(self.host.hv.image.extra.len() as u64).to_le_bytes());
+            head.extend_from_slice(&self.host.hv.image.extra);
+            let closing = FMT_CLOSING.to_le_bytes();
+
+            let mut slices: Vec<&[u8]> = Vec::with_capacity(2 + ranges.len() * 2);
+            slices.push(&head);
+            for &(pad, byte_off, byte_len) in &ranges {
+                if pad > 0 {
+                    slices.push(&ZEROS[..pad]);
+                }
+                if byte_len > 0 {
+                    let bytes = image_bytes(self, byte_off, byte_len);
+                    crate::platform::commit_range(bytes.as_ptr().cast_mut(), bytes.len());
+                    slices.push(bytes);
+                }
             }
-            o.bytes(&FMT_CLOSING.to_le_bytes());
+            slices.push(&closing);
+            o.write_slices(&slices);
         }
         self.host.files[FMT_FILE as usize] = slot;
         // `do_dump`, as soon as an `fwrite` comes up short.  A format that did not get written is no format.

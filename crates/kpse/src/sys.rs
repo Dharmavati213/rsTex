@@ -224,7 +224,9 @@ mod unix_map {
             }
             let kind = buf.st_mode & libc::S_IFMT;
             if kind == libc::S_IFDIR { return super::Readable::No; }
-            let ok = if kind == libc::S_IFREG { libc::access(p, libc::R_OK) == 0 } else { (buf.st_mode & 0o444) != 0 };
+            let ok = if kind == libc::S_IFREG {
+                (buf.st_mode & 0o444) == 0o444 || libc::access(p, libc::R_OK) == 0
+            } else { (buf.st_mode & 0o444) != 0 };
             if ok { super::Readable::Yes } else { super::Readable::No }
         })
     }
@@ -303,7 +305,6 @@ pub fn getenv(name: &[u8]) -> Option<Vec<u8>> {
     #[cfg(windows)] { std::env::var_os(os_string(name)).map(|v| os_bytes(&v)) }
 }
 
-pub fn environment() -> Vec<(Vec<u8>, Vec<u8>)> { std::env::vars_os().map(|(k, v)| (os_bytes(&k), os_bytes(&v))).collect() }
 pub const HOME_VAR: &[u8] = if cfg!(windows) { b"USERPROFILE" } else { b"HOME" };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -394,7 +395,18 @@ pub fn run_mktex(args: &[Vec<u8>], env: &[(Vec<u8>, Vec<u8>)], discard_errors: b
     }
 }
 
-pub fn is_dir(name: &[u8]) -> bool { note(name); std::fs::metadata(&*path_of(name)).is_ok_and(|m| m.is_dir()) }
+pub fn is_dir(name: &[u8]) -> bool {
+    if name != b"/" { note(name); }
+    std::fs::metadata(&*path_of(name)).is_ok_and(|m| m.is_dir())
+}
+
+pub fn path_missing(name: &[u8]) -> bool {
+    let err = std::fs::metadata(&*path_of(name)).err();
+    #[cfg(unix)]
+    return err.and_then(|e| e.raw_os_error()).is_some_and(|c| c == libc::ENOENT || c == libc::ENOTDIR);
+    #[cfg(not(unix))]
+    return err.is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+}
 
 #[cfg(target_os = "linux")]
 pub fn dir_stamp_nlink(name: &[u8]) -> (Stamp, u64) { note(name); unix_map::path_stamp_nlink(name) }
@@ -474,6 +486,14 @@ pub fn stamp(path: &Path) -> Option<(u64, u64)> {
 pub fn capture(prog: &Path, args: &[&str]) -> Option<Vec<u8>> {
     std::process::Command::new(prog).args(args)
         .env_remove("TEXMFCNF").env_remove("KPSE_DOT").env("KPATHSEA_WARNING", "0")
+        .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+        .output().ok().map(|o| o.stdout)
+}
+
+pub fn capture_kpsewhich(prog: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    std::process::Command::new(prog).args(args)
+        .env_remove("TEXMFCNF").env_remove("KPSE_DOT").env("KPATHSEA_WARNING", "0")
+        .env("TEXMFDBS", "/nonesuch")
         .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null())
         .output().ok().map(|o| o.stdout)
 }

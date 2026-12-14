@@ -56,6 +56,7 @@ pub mod image;
 pub mod checkpoint;
 pub(crate) mod synctex;
 pub(crate) mod native;
+pub(crate) mod native_expl3;
 pub(crate) mod native_font;
 pub(crate) mod case_memo;
 pub mod session;

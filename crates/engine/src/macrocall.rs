@@ -253,6 +253,12 @@ impl Tex {
             }
             self.scanner_status = save_scanner_status;
             self.warning_index = save_warning_index;
+            if self.ini_version
+                && cs == self.host.hv.expl3.watch_cs
+                && self.expl3_handle_intercept(cs, n)
+            {
+                return;
+            }
             // Empty-body macro with parameters, or single-parameter selector (`#k` alone) whose selected argument is empty:
             // check parameter stack high-water mark / overflow, release args, and skip pushing an empty MACRO level.
             if self.tracing_macros() <= 0 && self.v_webmem.fine == 0 && self.interrupt == 0 {

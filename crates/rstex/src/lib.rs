@@ -533,6 +533,7 @@ fn apply(o: &Options, i: &Init, t: &mut Tex) {
     t.host.hv.outcache.literal = o.no_snapshot || o.ini_version;
     t.host.c_job_name = o.c_job_name.clone();
     t.host.world.recorder_enabled = o.recorder_enabled;
+    t.host.world.tds_pack_ini = o.ini_version;
     t.v_image.cd.on = !o.no_commute && !o.ini_version;
     t.v_image.no_share = o.no_share;
     t.v_image.pf.mode = if o.ini_version { 0 } else { o.native_font };
@@ -544,6 +545,13 @@ fn apply(o: &Options, i: &Init, t: &mut Tex) {
 
 fn write_all(to_stderr: bool, bytes: &[u8]) {
     if to_stderr { platform::write_stderr(bytes); } else { platform::write_stdout(bytes); }
+}
+
+fn reset_pass_kpse(output_directory: Option<&[u8]>) -> bool {
+    match output_directory {
+        Some(dir) => rstex_kpse::reset_for_pass(&[b".", dir]),
+        None => rstex_kpse::reset_for_pass(&[b"."]),
+    }
 }
 
 fn invalidate_work_dirs(output_directory: Option<&[u8]>) {
@@ -573,8 +581,9 @@ pub(crate) fn try_run_next_pass(number: u32) -> Option<i32> {
         (ctx.args.clone(), ctx.own_formats.clone(), ctx.recorder_enabled, ctx.output_directory.clone())
     };
     let next_args = stable::next_pass_bytes(&args, number);
-    if recorder_enabled { rstex_kpse::reset_global(); }
-    else { invalidate_work_dirs(output_directory.as_deref()); let _ = rstex_kpse::take_warnings(); }
+    if recorder_enabled {
+        if !reset_pass_kpse(output_directory.as_deref()) { rstex_kpse::reset_global(); }
+    } else { invalidate_work_dirs(output_directory.as_deref()); let _ = rstex_kpse::take_warnings(); }
     Some(run_job(next_args, None, None, own_formats.as_deref()))
 }
 
@@ -671,7 +680,7 @@ fn run_job(args: Vec<Vec<u8>>, session: Option<session::Config>, second: Option<
                     stable::Answer::Unchanged => { stable::say_nothing_changed(); return 0; }
                     stable::Answer::Changed => {}
                     stable::Answer::ChangedAfterLookups => {
-                        if o.recorder_enabled {
+                        if o.recorder_enabled && !rstex_kpse::reset_for_pass(&[]) {
                             rstex_kpse::reset_global();
                             if let Ok(mut again) = parse_options(&args) { let _ = maininit(&mut again, cache_formats.then_some(init.own_formats.as_slice())); }
                         }
@@ -711,7 +720,11 @@ fn run_job(args: Vec<Vec<u8>>, session: Option<session::Config>, second: Option<
     if let Some(config) = config.filter(|_| snapshot) {
         if let Some(key) = t.checkpoint_key(config, config_hash) {
             let found = t.checkpoint_try_restore(&key);
-            if found == Restored::Yes { t.checkpoint_resume(); return 0; }
+            if found == Restored::Yes {
+                let _pass_moment = rstex_kpse::one_moment();
+                t.checkpoint_resume();
+                return 0;
+            }
             if found == Restored::ColdImageDirty {
                 let (session, scratch) = (t.host.hv.session.config.take(), t.host.world.format_scratch.take());
                 Tex::dealloc(t);
@@ -721,13 +734,16 @@ fn run_job(args: Vec<Vec<u8>>, session: Option<session::Config>, second: Option<
                 configure(t, scratch, session);
             }
             if found != Restored::Cold && o.recorder_enabled {
-                rstex_kpse::reset_global();
-                if let Ok(mut again) = parse_options(&args) { let _ = maininit(&mut again, cache_formats.then_some(init.own_formats.as_slice())); }
+                if !rstex_kpse::reset_for_pass(&[]) {
+                    rstex_kpse::reset_global();
+                    if let Ok(mut again) = parse_options(&args) { let _ = maininit(&mut again, cache_formats.then_some(init.own_formats.as_slice())); }
+                }
                 let _ = rstex_kpse::take_warnings();
             }
             t.checkpoint_begin_recording(key);
         }
     }
+    let _pass_moment = rstex_kpse::one_moment();
     t.host.world.recorder_begin();
     t.main_body();
     0

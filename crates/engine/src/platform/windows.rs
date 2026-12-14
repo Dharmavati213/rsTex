@@ -203,6 +203,10 @@ pub fn map_file_view(_file: &std::fs::File, _len: usize) -> *const u8 {
     core::ptr::null()
 }
 
+pub fn map_file_view_lazy(_file: &std::fs::File, _len: usize) -> *const u8 {
+    core::ptr::null()
+}
+
 /// # Safety
 /// Never called: `map_file_view` gives nothing to unmap.
 pub unsafe fn unmap_file_view(_p: *const u8, _len: usize) {}
@@ -409,6 +413,14 @@ pub fn file_stat(path: &[u8]) -> Option<FileStat> {
     };
     let t = m.last_write_time() as i64 - EPOCH_DIFF;
     Some(FileStat { size: m.len(), mtime: t.div_euclid(10_000_000), mtime_nsec: t.rem_euclid(10_000_000) * 100, change: 0, inode: 0, regular: m.is_file() })
+}
+
+pub fn file_stat_perm(path: &[u8]) -> Option<(FileStat, u64)> {
+    Some((file_stat(path)?, 0))
+}
+
+pub fn find_line_end(_data: &[u8]) -> Option<usize> {
+    None
 }
 
 #[inline(always)]

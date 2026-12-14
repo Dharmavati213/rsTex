@@ -63,12 +63,20 @@ pub fn make_cached_file(key: u64, front: &[u8], body: &[u8]) -> Vec<u8> {
     out
 }
 
-pub struct CachedFile {
-    file: FileBytes,
-    front_len: usize,
-    body: usize,
-    checked: Box<[Cell<u64>]>,
+enum CachedBacking {
+    File {
+        file: FileBytes,
+        front_len: usize,
+        body: usize,
+        checked: Box<[Cell<u64>]>,
+    },
+    Parts {
+        front: Vec<u8>,
+        body: std::sync::Arc<Vec<u8>>,
+    },
 }
+
+pub struct CachedFile(CachedBacking);
 
 impl CachedFile {
     pub fn open(path: &std::path::Path, key: u64) -> Option<CachedFile> {
@@ -81,6 +89,10 @@ impl CachedFile {
 
     pub fn from_vec(bytes: Vec<u8>, key: u64) -> Option<CachedFile> { CachedFile::new(FileBytes::from_vec(bytes), key) }
 
+    pub(crate) fn from_parts(front: Vec<u8>, body: std::sync::Arc<Vec<u8>>) -> CachedFile {
+        CachedFile(CachedBacking::Parts { front, body })
+    }
+
     fn new(file: FileBytes, key: u64) -> Option<CachedFile> {
         let b = file.bytes();
         if u64_at(b, 0)? != MAGIC || u64_at(b, 16)? != b.len() as u64 || u64_at(b, 32)? != key { return None; }
@@ -88,29 +100,55 @@ impl CachedFile {
         if body > b.len() || body < HEADER || hash64(&b[16..body]) != u64_at(b, 8)? { return None; }
         let chunks = (b.len() - body).div_ceil(CHUNK);
         if HEADER.checked_add(front_len)?.checked_add(chunks * 4)? > body { return None; }
-        Some(CachedFile { front_len, body, checked: vec![Cell::new(0); chunks.div_ceil(64)].into_boxed_slice(), file })
+        Some(CachedFile(CachedBacking::File {
+            front_len,
+            body,
+            checked: vec![Cell::new(0); chunks.div_ceil(64)].into_boxed_slice(),
+            file,
+        }))
     }
 
     #[inline]
-    pub fn front(&self) -> &[u8] { &self.file.bytes()[HEADER..HEADER + self.front_len] }
+    pub fn front(&self) -> &[u8] {
+        match &self.0 {
+            CachedBacking::File { file, front_len, .. } => &file.bytes()[HEADER..HEADER + *front_len],
+            CachedBacking::Parts { front, .. } => front,
+        }
+    }
+
+    #[inline]
+    pub fn body_len(&self) -> usize {
+        match &self.0 {
+            CachedBacking::File { file, body, .. } => file.bytes().len() - *body,
+            CachedBacking::Parts { body, .. } => body.len(),
+        }
+    }
 
     pub fn body(&self, at: usize, len: usize) -> Result<&[u8], Corrupt> {
-        let b = self.file.bytes();
-        let start = self.body.checked_add(at).ok_or(Corrupt)?;
-        let end = start.checked_add(len).filter(|&e| e <= b.len()).ok_or(Corrupt)?;
-        if len > 0 {
-            for c in at / CHUNK..=(at + len - 1) / CHUNK {
-                let (word, bit) = (&self.checked[c / 64], 1u64 << (c % 64));
-                if word.get() & bit == 0 {
-                    let from = self.body + c * CHUNK;
-                    if u32_at(b, HEADER + self.front_len + c * 4) != Some(hash64(&b[from..(from + CHUNK).min(b.len())]) as u32) {
-                        return Err(Corrupt);
+        match &self.0 {
+            CachedBacking::File { file, front_len, body, checked } => {
+                let b = file.bytes();
+                let start = body.checked_add(at).ok_or(Corrupt)?;
+                let end = start.checked_add(len).filter(|&e| e <= b.len()).ok_or(Corrupt)?;
+                if len > 0 {
+                    for c in at / CHUNK..=(at + len - 1) / CHUNK {
+                        let (word, bit) = (&checked[c / 64], 1u64 << (c % 64));
+                        if word.get() & bit == 0 {
+                            let from = *body + c * CHUNK;
+                            if u32_at(b, HEADER + *front_len + c * 4) != Some(hash64(&b[from..(from + CHUNK).min(b.len())]) as u32) {
+                                return Err(Corrupt);
+                            }
+                            word.set(word.get() | bit);
+                        }
                     }
-                    word.set(word.get() | bit);
                 }
+                Ok(&b[start..end])
+            }
+            CachedBacking::Parts { body, .. } => {
+                let end = at.checked_add(len).filter(|&e| e <= body.len()).ok_or(Corrupt)?;
+                Ok(&body[at..end])
             }
         }
-        Ok(&b[start..end])
     }
 }
 

@@ -145,6 +145,63 @@ impl Tex {
         }
     }
 
+    pub(crate) fn intern_cs_bytes(&mut self, name: &[u8]) -> i32 {
+        match name.len() {
+            0 => return NULL_CS,
+            1 => return SINGLE_BASE + name[0] as i32,
+            _ => {}
+        }
+        if self.hash_tab_size == 0 {
+            self.hash_tab_size = HASH_TAB_FIRST_SIZE;
+        }
+        let h = hash_name(name);
+        let mask = self.hash_tab_size - 1;
+        let mut i = h as i32 & mask;
+        loop {
+            let e = self.hash_tab[i];
+            if e == 0 {
+                break;
+            }
+            if (e >> 32) as u32 == h {
+                let p = e as u32 as i32;
+                let s = self.text(p);
+                if hash_same_name(self.str_pool.range(self.str_start[s], self.str_start[s + 1]), name) {
+                    return p;
+                }
+            }
+            i = (i + 1) & mask;
+        }
+        let p = EQTB_SIZE + 1 + self.hash_high;
+        let full = crate::main::ORACLE_HASH_SIZE + self.hash_extra;
+        if self.cs_count >= full || p > self.eqtb_top {
+            self.overflow(b"hash size", full);
+        }
+        self.hash_high += 1;
+        self.eqtb[p] = Word::hb(NULL, UNDEFINED_CS, LEVEL_ZERO);
+        self.eq_flags_update(p, UNDEFINED_CS);
+        let w = ((p as u32 >> 6) + 1) as i32;
+        if w > self.cs_bits_words {
+            self.cs_bits_words = w;
+        }
+        self.hash_tab_insert(h, p);
+        let len = name.len() as i32;
+        self.str_room(len);
+        let d = self.cur_length();
+        while self.pool_ptr > self.str_start[self.str_ptr] {
+            self.pool_ptr -= 1;
+            let c = self.str_pool.at(self.pool_ptr);
+            self.str_pool.put(self.pool_ptr + len, c);
+        }
+        for &c in name {
+            self.append_char(c as i32);
+        }
+        let s = self.make_string();
+        self.set_text(p, s);
+        self.pool_ptr += d;
+        self.cs_count += 1;
+        p
+    }
+
     /// §279 Insert a new control sequence, and return where it went.
     ///
     /// `id_lookup` runs while a string is in progress, since `scan_file_name` calls `get_x_token`

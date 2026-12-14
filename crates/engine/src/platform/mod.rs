@@ -349,10 +349,21 @@ unsafe impl Send for FileView {}
 impl FileView {
     /// The first `len` bytes of `file`, which must be there and stay there.
     pub fn new(file: &std::fs::File, len: usize) -> Option<FileView> {
+        Self::new_inner(file, len, true)
+    }
+
+    /// Lazy-faulting variant for files with sparse random access.
+    pub fn new_lazy(file: &std::fs::File, len: usize) -> Option<FileView> {
+        Self::new_inner(file, len, false)
+    }
+
+    fn new_inner(file: &std::fs::File, len: usize, populate: bool) -> Option<FileView> {
         if len == 0 {
             return Some(FileView { p: core::ptr::null(), len: 0, bytes: Vec::new() });
         }
-        let p = if env_var(b"RSTEX_PAGE_NO_MAP").is_none() { sys::map_file_view(file, len) } else { core::ptr::null() };
+        let p = if env_var(b"RSTEX_PAGE_NO_MAP").is_none() {
+            if populate { sys::map_file_view(file, len) } else { sys::map_file_view_lazy(file, len) }
+        } else { core::ptr::null() };
         if !p.is_null() {
             return Some(FileView { p, len, bytes: Vec::new() });
         }
@@ -496,6 +507,17 @@ pub fn env_var(name: &[u8]) -> Option<Vec<u8>> {
 /// Size, modification time and identity of a file.
 pub fn file_stat(path: &[u8]) -> Option<FileStat> {
     sys::file_stat(path)
+}
+
+/// Size, modification time, identity and permission/owner token of a file.
+pub fn file_stat_perm(path: &[u8]) -> Option<(FileStat, u64)> {
+    sys::file_stat_perm(path)
+}
+
+/// Fast platform scan for `\n` or `\r` when available.
+#[inline]
+pub fn find_line_end(data: &[u8]) -> Option<usize> {
+    sys::find_line_end(data)
 }
 
 /// True if both names are one file that exists: a whole path, a `..`, a symbolic link or a second link.  By device and inode, where there are such things, and by the canonical path elsewhere, which

@@ -117,16 +117,30 @@ fn build_for_this_run(base: &[u8], args: &[Vec<u8>]) -> Option<Vec<u8>> {
 }
 
 fn not_for_a_build(name: &str) -> bool {
-    USER_TREES.contains(&name) || NOT_FOR_A_BUILD.iter().any(|n| name == *n || name.starts_with(&format!("{n}.")) || name.starts_with(&format!("{n}_")))
+    USER_TREES.contains(&name) || NOT_FOR_A_BUILD.iter().any(|n| name.strip_prefix(n).is_some_and(|r| r.is_empty() || r.starts_with('.') || r.starts_with('_')))
 }
 
 fn environment_key() -> u64 {
-    let mut vars: Vec<_> = std::env::vars_os()
-        .filter(|(k, _)| k.to_str().is_some_and(|k| (k.starts_with("TEX") || k.starts_with("TFM")) && !not_for_a_build(k)))
-        .map(|(k, v)| [platform::path_to_bytes(Path::new(&k)), b"=".to_vec(), platform::path_to_bytes(Path::new(&v)), b"\n".to_vec()].concat())
-        .collect();
+    let mut vars: Vec<Vec<u8>> = Vec::new();
+    let mut total = 0usize;
+    for (k, v) in std::env::vars_os() {
+        let Some(ks) = k.to_str() else { continue };
+        if (ks.starts_with("TEX") || ks.starts_with("TFM")) && !not_for_a_build(ks) {
+            let kb = platform::path_to_bytes(Path::new(&k));
+            let vb = platform::path_to_bytes(Path::new(&v));
+            let mut row = Vec::with_capacity(kb.len() + vb.len() + 2);
+            row.extend_from_slice(&kb);
+            row.push(b'=');
+            row.extend_from_slice(&vb);
+            row.push(b'\n');
+            total += row.len();
+            vars.push(row);
+        }
+    }
     vars.sort();
-    kpse::hash64(&vars.concat())
+    let mut buf = Vec::with_capacity(total);
+    for r in &vars { buf.extend_from_slice(r); }
+    kpse::hash64(&buf)
 }
 
 fn format_dir() -> Option<PathBuf> {
@@ -316,7 +330,6 @@ fn build(job: &Build<'_>) -> Built {
         settled &= quiet;
         put_dep(&mut list, path, &st);
     }
-    let _ = std::fs::OpenOptions::new().write(true).open(&built).and_then(|f| f.sync_all());
     let built = if apart {
         let here = dir.join(format!("tmp-{}.fmt", std::process::id()));
         if let Err(e) = std::fs::copy(&built, &here) {

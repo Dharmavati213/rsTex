@@ -7,7 +7,7 @@ use crate::{FormatState, Kpse, sys};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
 
 const ELT_UNCACHED: usize = usize::MAX;
 const ELT_EMPTY: usize = usize::MAX - 1;
@@ -19,10 +19,18 @@ pub(crate) struct Elt {
     pub(crate) disk: bool,
     dir_list_id: AtomicUsize,
     cache_gen: AtomicU64,
+    db_rel: AtomicU8,
+    db_gen: AtomicU64,
 }
 
 impl Clone for Elt {
-    fn clone(&self) -> Self { Elt { text: self.text.clone(), disk: self.disk, dir_list_id: AtomicUsize::new(ELT_UNCACHED), cache_gen: AtomicU64::new(0) } }
+    fn clone(&self) -> Self {
+        Elt {
+            text: self.text.clone(), disk: self.disk,
+            dir_list_id: AtomicUsize::new(ELT_UNCACHED), cache_gen: AtomicU64::new(0),
+            db_rel: AtomicU8::new(0), db_gen: AtomicU64::new(0),
+        }
+    }
 }
 impl std::fmt::Debug for Elt {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.debug_struct("Elt").field("text", &self.text).field("disk", &self.disk).finish() }
@@ -36,7 +44,11 @@ pub(crate) fn split_elts(path: &[u8]) -> Vec<Elt> {
         let (e, disk) = match e.strip_prefix(b"!!") { Some(rest) => (rest, false), None => (e, true) };
         let mut text = e.to_vec();
         normalize_path(&mut text);
-        Elt { text, disk, dir_list_id: AtomicUsize::new(ELT_UNCACHED), cache_gen: AtomicU64::new(0) }
+        Elt {
+            text, disk,
+            dir_list_id: AtomicUsize::new(ELT_UNCACHED), cache_gen: AtomicU64::new(0),
+            db_rel: AtomicU8::new(0), db_gen: AtomicU64::new(0),
+        }
     }).collect()
 }
 
@@ -58,6 +70,7 @@ fn dir_list_add(out: &mut Vec<DirElt>, dir: &[u8], known: &mut Known) {
 fn expand_elt(out: &mut Vec<DirElt>, elt: &[u8], mut dir: usize, leaf: bool, scans: &mut u64, known: &mut Known) {
     while at(elt, dir) != 0 {
         if is_dir_sep_ch(at(elt, dir)) && is_dir_sep_ch(at(elt, dir + 1)) {
+            if !sys::observing() && known.is_under_missing_prefix(&elt[..dir]) { return; }
             let mut post = dir + 1;
             while is_dir_sep_ch(at(elt, post)) { post += 1; }
             do_subdir(out, elt, dir + 1, &elt[post..], leaf, scans, known, None);
@@ -65,12 +78,15 @@ fn expand_elt(out: &mut Vec<DirElt>, elt: &[u8], mut dir: usize, leaf: bool, sca
         }
         dir += 1;
     }
+    if !sys::observing() && known.is_under_missing_prefix(elt) { return; }
     if sys::is_dir(elt) { dir_list_add(out, elt, known); }
+    else if !sys::observing() { known.note_missing_dir(elt); }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn do_subdir(out: &mut Vec<DirElt>, elt: &[u8], elt_length: usize, post: &[u8], leaf: bool, scans: &mut u64, known: &mut Known, stamp: Option<sys::Stamp>) {
     let mut name = elt[..elt_length].to_vec();
+    if !sys::observing() && known.is_under_missing_prefix(&name) { return; }
     let learning = known.learns();
     let id = if learning { known.id(&name) } else { 0 };
     let stamp = match stamp { Some(s) => s, None if learning => sys::file_stamp(&stat_path(&name)), None => [0; 5] };
@@ -80,7 +96,10 @@ fn do_subdir(out: &mut Vec<DirElt>, elt: &[u8], elt_length: usize, post: &[u8], 
         known.take_list(id)
     } else {
         *scans += 1;
-        let Ok(rd) = sys::read_dir(&name) else { return };
+        let Ok(rd) = sys::read_dir(&name) else {
+            if !sys::observing() { known.note_missing_dir(&name); }
+            return;
+        };
         let mut list = Listing::default();
         for e in rd {
             match e {
@@ -114,12 +133,16 @@ fn do_subdir(out: &mut Vec<DirElt>, elt: &[u8], elt_length: usize, post: &[u8], 
 
 pub fn listed_racy_ns(changed: u64) -> u64 { if changed % 1_000_000_000 == 0 { 2_000_000_000 } else { 20_000_000 } }
 
-pub(crate) struct ListedDir { stamp: sys::Stamp, instant: u64, racy: bool, text: Vec<u8>, ends: Vec<u32> }
+pub(crate) struct ListedDir { stamp: sys::Stamp, instant: u64, racy: bool, text: Vec<u8>, ends: Vec<u32>, folds: Vec<u64>, odd: bool }
 
 impl ListedDir {
     fn entries(&self) -> impl Iterator<Item = &[u8]> {
         let mut from = 0;
         self.ends.iter().map(move |&to| { let s = &self.text[from..to as usize]; from = to as usize; s })
+    }
+    fn lacks_plain(&self, name: &[u8]) -> bool {
+        !self.odd && !name.contains(&b'/') && name != b"." && name != b".."
+            && plain_component(name).is_some_and(|f| self.folds.binary_search(&f).is_err())
     }
 }
 
@@ -203,6 +226,7 @@ pub(crate) struct Known {
     pub(crate) no_hold: bool,
     mounts: Option<sys::MountWatch>,
     mounts_instant: u64,
+    missing_prefixes: Vec<(Vec<u8>, u64)>,
 }
 
 #[derive(Default)]
@@ -234,6 +258,39 @@ impl Known {
         id
     }
 
+    fn is_under_missing_prefix(&self, path: &[u8]) -> bool {
+        let p = trim_dir(path);
+        if p.is_empty() || !p.starts_with(b"/") || p == b"/" { return false; }
+        let instant = self.instant;
+        self.missing_prefixes.iter().any(|(pfx, inst)| {
+            *inst == instant && (p == pfx.as_slice() || (p.starts_with(pfx) && p.get(pfx.len()) == Some(&b'/')))
+        })
+    }
+
+    fn note_missing_dir(&mut self, path: &[u8]) {
+        let p = trim_dir(path);
+        if !p.starts_with(b"/") || p.len() <= 1 || self.is_under_missing_prefix(p) { return; }
+        if !sys::path_missing(p) { return; }
+        let mut top = p;
+        let mut steps = 0;
+        while steps < 8 {
+            let Some(slash) = top.iter().rposition(|&c| c == b'/') else { break };
+            if slash == 0 { break; }
+            let parent = &top[..slash];
+            if !sys::path_missing(parent) { break; }
+            top = parent;
+            steps += 1;
+        }
+        let instant = self.instant;
+        self.missing_prefixes.retain(|(_, inst)| *inst == instant);
+        self.missing_prefixes.push((top.to_vec(), instant));
+    }
+
+    fn dir_missing(&self, id: u32) -> bool {
+        let d = &self.dirs[id as usize];
+        (d.instant == self.instant && d.refused && d.stamp[0] == 0)
+            || (!sys::observing() && self.is_under_missing_prefix(&d.path))
+    }
     fn seen_now(&self, id: u32) -> Option<(sys::Stamp, u64)> { let d = &self.dirs[id as usize]; (d.seen_instant == self.instant).then_some(d.seen) }
     fn saw(&mut self, id: u32, seen: (sys::Stamp, u64)) { let d = &mut self.dirs[id as usize]; d.seen = seen; d.seen_instant = self.instant; }
     fn take_list(&mut self, id: u32) -> Listing { std::mem::take(&mut self.dirs[id as usize].list) }
@@ -294,6 +351,11 @@ impl Known {
             self.dirs[id as usize].instant = instant;
             if now < young_until { return false; }
         } else { d.instant = instant; }
+        if !sys::observing() && self.is_under_missing_prefix(&self.dirs[id as usize].path) {
+            let d = &mut self.dirs[id as usize];
+            (d.kept, d.refused, d.stamp) = (false, true, [0; 5]);
+            return false;
+        }
         *looks += 1;
         let stamp = self.stamp_now(id);
         let d = &mut self.dirs[id as usize];
@@ -303,7 +365,14 @@ impl Known {
         self.versions += 1;
         let d = &mut self.dirs[id as usize];
         (d.version, d.kept, d.refused, d.young_until, d.stamp, d.list, d.from_store) = (self.versions, false, false, 0, stamp, Listing::default(), false);
-        if stamp[0] == 0 { d.refused = true; return false; }
+        if stamp[0] == 0 {
+            d.refused = true;
+            if !sys::observing() {
+                let p = d.path.clone();
+                self.note_missing_dir(&p);
+            }
+            return false;
+        }
         let changed = stamp[2].max(stamp[3]);
         let until = changed + listed_racy_ns(changed);
         if until > now { d.young_until = until; return false; }
@@ -404,6 +473,7 @@ impl Known {
         if dirs.is_empty() { return; }
         self.instant += 1;
         self.elt_gen += 1;
+        self.missing_prefixes.clear();
         for d in &mut self.dirs {
             if dirs.iter().any(|dir| path_matches_dir(&d.path, dir)) {
                 self.versions += 1;
@@ -439,17 +509,23 @@ fn casefold_readable_file_in(dir: &[u8], base: &[u8], listed: &mut HashMap<Vec<u
             let changed = stamp[2].max(stamp[3]);
             let racy = changed + listed_racy_ns(changed) > sys::now_ns();
             let entry = match listed.get_mut(dir) {
-                Some(l) => { (l.stamp, l.instant, l.racy) = (stamp, instant, racy); l.text.clear(); l.ends.clear(); l }
-                None => listed.entry(dir.to_vec()).or_insert_with(|| ListedDir { stamp, instant, racy, text: Vec::new(), ends: Vec::new() }),
+                Some(l) => { (l.stamp, l.instant, l.racy, l.odd) = (stamp, instant, racy, false); l.text.clear(); l.ends.clear(); l.folds.clear(); l }
+                None => listed.entry(dir.to_vec()).or_insert_with(|| ListedDir { stamp, instant, racy, text: Vec::new(), ends: Vec::new(), folds: Vec::new(), odd: false }),
             };
             for e in rd.flatten() {
                 let f = e.file_name();
-                entry.text.extend_from_slice(&sys::os_bytes_cow(&f));
+                let bytes = sys::os_bytes_cow(&f);
+                entry.text.extend_from_slice(&bytes);
                 entry.ends.push(entry.text.len() as u32);
+                if bytes.len() > NAME_LIMIT || !bytes.is_ascii() { entry.odd = true; }
+                else if !entry.odd { entry.folds.push(fold_hash(&bytes)); }
             }
+            if entry.odd { entry.folds.clear(); } else { entry.folds.sort_unstable(); }
         }
     }
-    for entry in listed.get(dir)?.entries() {
+    let dir_list = listed.get(dir)?;
+    if dir_list.lacks_plain(base) { return None; }
+    for entry in dir_list.entries() {
         if entry.eq_ignore_ascii_case(base) {
             let mut ret = [dir, b"/", entry].concat();
             if readable_file(&mut ret) { return Some(ret); }
@@ -462,10 +538,40 @@ fn casefold_readable_file(name: &[u8], listed: &mut HashMap<Vec<u8>, ListedDir>,
     casefold_readable_file_in(&xdirname(name), xbasename(name), listed, scans, instant)
 }
 
+fn populate_listed_instant(dir: &[u8], listed: &mut HashMap<Vec<u8>, ListedDir>, scans: &mut u64, instant: u64) {
+    if listed.get(dir).is_some_and(|l| l.instant == instant) { return; }
+    let (mut whole, mut odd) = (true, false);
+    let entry = match listed.get_mut(dir) {
+        Some(l) => { (l.instant, l.racy, l.odd) = (instant, true, false); l.text.clear(); l.ends.clear(); l.folds.clear(); l }
+        None => listed.entry(dir.to_vec()).or_insert_with(|| ListedDir { stamp: [0; 5], instant, racy: true, text: Vec::new(), ends: Vec::new(), folds: Vec::new(), odd: false }),
+    };
+    if let Ok(rd) = sys::read_dir(dir) {
+        *scans += 1;
+        for e in rd {
+            match e {
+                Ok(e) => {
+                    let f = e.file_name();
+                    let bytes = sys::os_bytes_cow(&f);
+                    entry.text.extend_from_slice(&bytes);
+                    entry.ends.push(entry.text.len() as u32);
+                    if bytes.len() > NAME_LIMIT || !bytes.is_ascii() { odd = true; }
+                    else if !odd { entry.folds.push(fold_hash(&bytes)); }
+                }
+                Err(_) => { whole = false; }
+            }
+        }
+        if !whole || odd { entry.odd = true; entry.folds.clear(); }
+        else { entry.folds.sort_unstable(); }
+    } else {
+        entry.odd = true;
+        entry.folds.clear();
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn dir_list_search_list(
     dirs: &mut [DirElt], names: &[Vec<u8>], all: bool, casefold: bool, listed: &mut HashMap<Vec<u8>, ListedDir>,
-    scans: &mut u64, looks: &mut u64, instant: u64, mut known: Option<&mut Known>,
+    scans: &mut u64, looks: &mut u64, instant: u64, amortize: bool, mut known: Option<&mut Known>,
 ) -> Vec<Vec<u8>> {
     let (mut ret, mut plain_inline, mut plain_overflow) = (Vec::new(), [None; 4], Vec::new());
     let plain: &[Option<u64>] = if known.is_some() {
@@ -478,10 +584,29 @@ fn dir_list_search_list(
     for i in 0..dirs.len() {
         let id = dirs[i].known;
         let listed_here = known.as_mut().is_some_and(|k| k.usable(id, scans, looks));
+        if !listed_here && known.as_ref().is_some_and(|k| k.dir_missing(id)) {
+            continue;
+        }
+        if !listed_here && amortize && instant != 0 {
+            if let Some(k) = known.as_ref() {
+                populate_listed_instant(&k.dirs[id as usize].path, listed, scans, instant);
+            }
+        }
         let answers = listed_here && known.as_ref().is_some_and(|k| k.answers(id));
         for (n, name) in names.iter().enumerate() {
             if absolute_p(name, true) { continue; }
             if answers && plain[n].is_some_and(|f| !known.as_ref().is_some_and(|k| k.has(id, f))) { continue; }
+            if !listed_here && instant != 0 {
+                if let Some(k) = known.as_ref() {
+                    if let Some(f) = plain[n] {
+                        if let Some(l) = listed.get(&k.dirs[id as usize].path) {
+                            if l.instant == instant && !l.odd && l.folds.binary_search(&f).is_err() {
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
             let found = if casefold {
                 match &known {
                     Some(k) if listed_here && !name.contains(&b'/') => k.casefold_find(id, name),
@@ -540,7 +665,14 @@ impl Kpse {
         let i = normalize_path(&mut e);
         let key = fold_key(&e);
         if let Some(&id) = self.elt_cache.get(&key) { return Some(id); }
-        let leaf = !DOSISH && cnf_p(self.var_value(b"texmf_nlink_for_leaf").as_deref());
+        let leaf = !DOSISH && match self.nlink_for_leaf_memo {
+            Some(v) => v,
+            None => {
+                let r = cnf_p(self.var_value(b"texmf_nlink_for_leaf").as_deref());
+                if self.cnf_read && !self.doing_cnf_init { self.nlink_for_leaf_memo = Some(r); }
+                r
+            }
+        };
         let mut list = Vec::new();
         expand_elt(&mut list, &e, i, leaf, &mut self.dir_scans, &mut self.known);
         let id = self.dir_lists.len();
@@ -599,16 +731,29 @@ impl Kpse {
                 }
             }
         }
-        let mut r = dir_list_search_list(&mut self.dir_lists[id], names, all, false, &mut self.listed_dirs, &mut self.dir_scans, &mut self.disk_looks, instant, by_lists.then_some(&mut self.known));
+        let amortize = self.moment_held > 1;
+        let mut r = dir_list_search_list(&mut self.dir_lists[id], names, all, false, &mut self.listed_dirs, &mut self.dir_scans, &mut self.disk_looks, instant, amortize, by_lists.then_some(&mut self.known));
         if r.is_empty() && !DOSISH && self.casefold_on() {
-            r = dir_list_search_list(&mut self.dir_lists[id], names, all, true, &mut self.listed_dirs, &mut self.dir_scans, &mut self.disk_looks, instant, by_lists.then_some(&mut self.known));
+            r = dir_list_search_list(&mut self.dir_lists[id], names, all, true, &mut self.listed_dirs, &mut self.dir_scans, &mut self.disk_looks, instant, amortize, by_lists.then_some(&mut self.known));
         }
         *found = Some(r);
     }
 
     pub(crate) fn new_instant(&mut self) { if self.moment_held == 0 { self.known.instant += 1; } }
+    pub(crate) fn advance_moment(&mut self) { self.known.instant += 1; }
     pub fn begin_moment(&mut self) { self.new_instant(); self.moment_held += 1; }
     pub fn end_moment(&mut self) { self.moment_held = self.moment_held.saturating_sub(1); }
+
+    pub(crate) fn db_elt_relevant(&self, elt: &Elt) -> bool {
+        if elt.db_gen.load(Ordering::Relaxed) == self.db_gen {
+            let v = elt.db_rel.load(Ordering::Relaxed);
+            if v != 0 { return v == 2; }
+        }
+        let rel = self.db_relevant(&elt.text);
+        elt.db_rel.store(if rel { 2 } else { 1 }, Ordering::Relaxed);
+        elt.db_gen.store(self.db_gen, Ordering::Relaxed);
+        rel
+    }
 
     pub(crate) fn path_search_list_generic(&mut self, elts: &[Elt], names: &[Vec<u8>], must_exist: bool, all: bool) -> Vec<Vec<u8>> {
         self.new_instant();
@@ -619,8 +764,12 @@ impl Kpse {
             } else { all_absolute = false; }
         }
         if !finished && !all_absolute {
+            let db_cands = if self.followup_search { self.db_prepare_list(names) } else { None };
             for elt in elts {
-                let mut found = if self.followup_search { self.db_search_list(names, &elt.text, all) } else { None };
+                let mut found = match &db_cands {
+                    Some(cands) => self.db_search_prepared(cands, names, elt, all),
+                    None => None,
+                };
                 if elt.disk && (found.is_none() || (must_exist && found.as_ref().is_some_and(Vec::is_empty))) {
                     self.elt_disk_search(elt, names, all, &mut found);
                 }
@@ -755,9 +904,19 @@ impl Kpse {
             self.warn(format!("kpse_init_format: Unknown format {format}").as_bytes());
             return Vec::new();
         };
+        let raw = cut_at_nul(const_name);
+        let can_cache = self.moment_held > 0 && self.env_log.borrow().is_none();
+        if can_cache {
+            let cur_key = (self.known.instant, self.lookup_gen);
+            if self.lookup_cache_key != cur_key {
+                self.lookup_cache.clear();
+                self.lookup_cache_key = cur_key;
+            } else if let Some(cached) = self.lookup_cache.get(&(format, raw.to_vec(), must_exist, all)) {
+                return cached.clone();
+            }
+        }
         let use_fontmaps = matches!(format, format::KPSE_TFM_FORMAT | format::KPSE_GF_FORMAT | format::KPSE_PK_FORMAT | format::KPSE_OFM_FORMAT);
         let Some(st) = self.init_format(format) else { return Vec::new() };
-        let raw = cut_at_nul(const_name);
         let name: Cow<'_, [u8]> = if !DOSISH && !raw.contains(&b'$') && raw.first() != Some(&b'~') && !(raw.starts_with(b"!!") && raw.get(2) == Some(&b'~')) {
             Cow::Borrowed(raw)
         } else { Cow::Owned(self.expand(raw)) };
@@ -782,6 +941,9 @@ impl Kpse {
         }
         for found in &mut ret { if let Some(long) = sys::long_path_of(found) { *found = long; } }
         self.end_moment();
+        if can_cache && self.lookup_cache_key == (self.known.instant, self.lookup_gen) && self.lookup_cache.len() < 4096 {
+            self.lookup_cache.insert((format, raw.to_vec(), must_exist, all), ret.clone());
+        }
         ret
     }
 }

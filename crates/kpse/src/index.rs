@@ -61,7 +61,6 @@ fn get_list(b: &[u8], at: usize) -> Option<Vec<&[u8]>> {
 }
 
 pub(crate) struct Facts<'a> {
-    pub key: u64,
     pub envs: &'a [(Vec<u8>, Option<Vec<u8>>)],
     pub stamps: &'a [(Vec<u8>, Stamp)],
     pub recorded: &'a [Vec<u8>],
@@ -78,6 +77,19 @@ pub(crate) struct Facts<'a> {
 
 pub(crate) struct Body { bytes: Vec<u8>, at: [usize; 10] }
 
+#[inline]
+fn hash_name_lower(s: &[u8]) -> u32 {
+    if s.len() <= 256 {
+        let mut buf = [0u8; 256];
+        let low = &mut buf[..s.len()];
+        low.copy_from_slice(s);
+        low.make_ascii_lowercase();
+        hash_name(low)
+    } else {
+        hash_name(&s.to_ascii_lowercase())
+    }
+}
+
 pub(crate) fn make_body(db: &Db, folded: bool) -> Body {
     let count = db.entries.len();
     let cap = (count * 2).next_power_of_two().max(16);
@@ -91,7 +103,7 @@ pub(crate) fn make_body(db: &Db, folded: bool) -> Body {
         let slot = &mut next[(e.hash & mask) as usize];
         let slice = &db.text[e.off as usize..(e.off + e.len) as usize];
         sorted[*slot as usize] = [e.hash, names.len() as u32, e.len, e.dir];
-        if folded { fold.push((hash_name(&slice.to_ascii_lowercase()) & mask, *slot)); }
+        if folded { fold.push((hash_name_lower(slice) & mask, *slot)); }
         *slot += 1;
         names.extend_from_slice(slice);
     }
@@ -122,7 +134,7 @@ pub(crate) fn make_body(db: &Db, folded: bool) -> Body {
     Body { bytes, at: [buckets, cap, entries, count, dir_offs, db.dirs.len(), dir_text, names_at, fold_buckets, fold_lists] }
 }
 
-pub(crate) fn make_file(f: &Facts<'_>, body: &Body) -> Vec<u8> {
+pub(crate) fn make_front(f: &Facts<'_>, at: &[usize; 10]) -> Vec<u8> {
     let (mut out, mut h) = (vec![0u8; HEADER_WORDS * 8], [0u64; HEADER_WORDS]);
     h[H_USABLE] = f.usable as u64;
     h[H_ENVS] = out.len() as u64;
@@ -167,10 +179,10 @@ pub(crate) fn make_file(f: &Facts<'_>, body: &Body) -> Vec<u8> {
     }
     for k in &keys { out.extend_from_slice(k); out.extend_from_slice(&f.cnf[*k]); }
     for (i, slot) in [H_BUCKETS, H_BUCKET_COUNT, H_ENTRIES, H_ENTRY_COUNT, H_DIR_OFFS, H_DIR_COUNT, H_DIR_TEXT, H_NAMES, H_FOLD_BUCKETS, H_FOLD_LISTS].iter().enumerate() {
-        h[*slot] = body.at[i] as u64;
+        h[*slot] = at[i] as u64;
     }
     for (i, x) in h.iter().enumerate() { out[i * 8..i * 8 + 8].copy_from_slice(&x.to_le_bytes()); }
-    make_cached_file(f.key, &out, &body.bytes)
+    out
 }
 
 pub(crate) struct Index {
@@ -182,6 +194,7 @@ pub(crate) struct Index {
     cnf_recs: usize,
     cnf_text: usize,
     dir_list: Vec<(usize, usize)>,
+    db_roots: std::cell::OnceCell<Vec<Vec<u8>>>,
 }
 
 impl Index {
@@ -205,7 +218,7 @@ impl Index {
             dir_list.push((start, end));
             p = end;
         }
-        Some(Index { usable: h[H_USABLE] != 0, cnf_cap, cnf_slots, cnf_recs, cnf_text, h, dir_list, file })
+        Some(Index { usable: h[H_USABLE] != 0, cnf_cap, cnf_slots, cnf_recs, cnf_text, h, dir_list, db_roots: std::cell::OnceCell::new(), file })
     }
 
     fn front(&self) -> &[u8] { self.file.front() }
@@ -213,7 +226,21 @@ impl Index {
     fn list(&self, which: usize) -> Vec<&[u8]> { get_list(self.front(), self.h[which]).unwrap_or_default() }
     pub(crate) fn database_files(&self) -> Vec<Vec<u8>> { self.list(H_DB_FILES).iter().map(|f| f.to_vec()).collect() }
     pub(crate) fn relevant(&self, path_elt: &[u8]) -> bool { let b = self.front(); self.dir_list.iter().any(|&(s, e)| crate::db::elt_in_db(&b[s..e], path_elt)) }
-    pub(crate) fn in_database_tree(&self, path: &[u8]) -> bool { let b = self.front(); self.dir_list.iter().any(|&(s, e)| path.starts_with(&b[s..e])) }
+    pub(crate) fn in_database_tree(&self, path: &[u8]) -> bool { self.db_roots().iter().any(|r| path.starts_with(r)) }
+    pub(crate) fn db_roots(&self) -> &[Vec<u8>] {
+        self.db_roots.get_or_init(|| {
+            let b = self.front();
+            let mut sorted: Vec<&[u8]> = self.dir_list.iter().map(|&(s, e)| &b[s..e]).collect();
+            sorted.sort_unstable();
+            let mut roots: Vec<Vec<u8>> = Vec::new();
+            for d in sorted {
+                if !roots.last().is_some_and(|prev| prev.ends_with(b"/") && d.starts_with(prev)) {
+                    roots.push(d.to_vec());
+                }
+            }
+            roots
+        })
+    }
 
     pub(crate) fn format_path(&self, program: &[u8], format: i32) -> Option<&[u8]> {
         let list = self.list(H_FORMATS);
@@ -283,12 +310,31 @@ impl Index {
                 let (nlen, vlen) = (u32_at(b, p)? as usize, u32_at(b, p + 4)?);
                 let name = b.get(p + 8..p + 8 + nlen)?;
                 p += 8 + nlen;
-                let now = k.getenv_now(name);
-                if vlen == NOT_SET { if now.is_some() { return Some(false); } }
-                else {
+                let expected = if vlen == NOT_SET { None } else {
                     let v = b.get(p..p + vlen as usize)?;
                     p += vlen as usize;
-                    if now.as_deref() != Some(v) { return Some(false); }
+                    Some(v)
+                };
+                if let Some((_, v)) = k.local.iter().rev().find(|(lk, _)| crate::names::file_str_eq(lk, name)) {
+                    if expected != Some(v.as_slice()) { return Some(false); }
+                    continue;
+                }
+                if !k.process_env {
+                    if expected.is_some() { return Some(false); }
+                    continue;
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::ffi::OsStrExt;
+                    let matches = match std::env::var_os(std::ffi::OsStr::from_bytes(name)) {
+                        Some(v) => expected == Some(v.as_os_str().as_bytes()),
+                        None => expected.is_none(),
+                    };
+                    if !matches { return Some(false); }
+                }
+                #[cfg(not(unix))]
+                {
+                    if k.getenv_now(name).as_deref() != expected { return Some(false); }
                 }
             }
             Some(true)
@@ -347,7 +393,20 @@ impl Kpse {
     }
 
     fn index_key(&self) -> u64 {
-        hash64(&[INDEX_LAYOUT.as_bytes(), &[self.db_casefold as u8], &self.tree_key().to_le_bytes()[..], &self.program_name].concat())
+        let mut buf = Vec::new();
+        buf.extend_from_slice(INDEX_LAYOUT.as_bytes());
+        buf.push(self.db_casefold as u8);
+        buf.extend_from_slice(&self.tree_key().to_le_bytes());
+        buf.extend_from_slice(&self.program_name);
+        for (k, v) in self.local_sorted() {
+            if k == b"TEXMF_OUTPUT_DIRECTORY" || k == b"TEXMFOUTPUT" { continue; }
+            buf.push(0);
+            buf.extend_from_slice(&(k.len() as u64).to_le_bytes());
+            buf.extend_from_slice(k);
+            buf.extend_from_slice(&(v.len() as u64).to_le_bytes());
+            buf.extend_from_slice(v);
+        }
+        hash64(&buf)
     }
 
     pub fn tree_key(&self) -> u64 {
@@ -405,6 +464,7 @@ impl Kpse {
             self.formats[format::KPSE_DB_FORMAT as usize] = Some(Arc::new(FormatState { path: db.to_vec(), elts: crate::search::split_elts(db) }));
         }
         self.index = Some(ix);
+        self.db_gen += 1;
         self.index_used = true;
         self.db_state = DbState::Ready;
         self.followup_search = true;
@@ -423,13 +483,73 @@ impl Kpse {
         self.doing_cnf_init = true;
         self.read_all_cnf();
         self.doing_cnf_init = false;
-        let db = self.init_db();
-        let body = make_body(&db, self.db_casefold);
-        let first = make_file(&Facts {
-            key, envs: &[], stamps: &[], recorded: &[], warnings: &[], dir_list: &db.dir_list, db_files: &db.files,
-            aliases: &[], cnf_path: b"", db_path: b"", format_paths: &[], cnf: &self.cnf, usable: db.usable,
-        }, &body);
-        self.index = CachedFile::from_vec(first, key).and_then(Index::new);
+        let unique = self.find_unique_db_files();
+        let body_cache_dir = self.tree.walk_roots.is_empty().then(|| file.and_then(|p| p.parent())).flatten();
+        let body_key_and_stamps = if !unique.is_empty() && body_cache_dir.is_some() {
+            let mut kbuf = Vec::new();
+            kbuf.extend_from_slice(INDEX_LAYOUT.as_bytes());
+            kbuf.push(self.db_casefold as u8);
+            let mut db_stamps = Vec::with_capacity(unique.len());
+            for f in &unique {
+                let s = sys::file_stamp(f);
+                kbuf.extend_from_slice(&(f.len() as u64).to_le_bytes());
+                kbuf.extend_from_slice(f);
+                for w in s { kbuf.extend_from_slice(&w.to_le_bytes()); }
+                db_stamps.push((f.clone(), s));
+            }
+            Some((hash64(&kbuf), db_stamps))
+        } else { None };
+        let loaded_body = body_cache_dir.zip(body_key_and_stamps.as_ref()).and_then(|(dir, &(bkey, _))| {
+            let bpath = dir.join(format!("kpse-body-{bkey:016x}"));
+            let cf = CachedFile::open(&bpath, bkey)?;
+            let bf = cf.front();
+            if bf.len() < 104 { return None; }
+            let usable = bf[0] != 0;
+            let mut at = [0usize; 10];
+            for (i, slot) in at.iter_mut().enumerate() {
+                *slot = u64_at(bf, 8 + i * 8)? as usize;
+            }
+            let dir_off = u64_at(bf, 88)? as usize;
+            let file_off = u64_at(bf, 96)? as usize;
+            let dir_list: Vec<Vec<u8>> = get_list(bf, dir_off)?.into_iter().map(<[u8]>::to_vec).collect();
+            let db_files: Vec<Vec<u8>> = get_list(bf, file_off)?.into_iter().map(<[u8]>::to_vec).collect();
+            let blen = cf.body_len();
+            let bbytes = cf.body(0, blen).ok()?.to_vec();
+            Some((usable, at, dir_list, db_files, bbytes))
+        });
+        let (db_usable, body_at, db_dir_list, db_files, body_bytes) = if let Some(hit) = loaded_body {
+            for f in &unique { sys::note(f); }
+            (hit.0, hit.1, hit.2, hit.3, Arc::new(hit.4))
+        } else {
+            let db_warned = self.warnings_len();
+            let db = self.init_db_from_files(&unique);
+            let body = make_body(&db, self.db_casefold);
+            let bytes = Arc::new(body.bytes);
+            if let (Some(dir), Some((bkey, ref db_stamps))) = (body_cache_dir, body_key_and_stamps) {
+                if db.usable && self.warnings_len() == db_warned && self.index_may_last(db_stamps) {
+                    let mut bf = vec![0u8; 104];
+                    bf[0] = db.usable as u8;
+                    for (i, &v) in body.at.iter().enumerate() {
+                        bf[8 + i * 8..16 + i * 8].copy_from_slice(&(v as u64).to_le_bytes());
+                    }
+                    let dir_off = bf.len() as u64;
+                    put_list(&mut bf, &db.dir_list);
+                    let file_off = bf.len() as u64;
+                    put_list(&mut bf, &db.files);
+                    bf[88..96].copy_from_slice(&dir_off.to_le_bytes());
+                    bf[96..104].copy_from_slice(&file_off.to_le_bytes());
+                    let bfile = make_cached_file(bkey, &bf, &bytes);
+                    sys::publish_path(&dir.join(format!("kpse-body-{bkey:016x}")), &bfile);
+                    sys::cache_prune(dir, "kpse-body-");
+                }
+            }
+            (db.usable, body.at, db.dir_list, db.files, bytes)
+        };
+        let first = make_front(&Facts {
+            envs: &[], stamps: &[], recorded: &[], warnings: &[], dir_list: &db_dir_list, db_files: &db_files,
+            aliases: &[], cnf_path: b"", db_path: b"", format_paths: &[], cnf: &self.cnf, usable: db_usable,
+        }, &body_at);
+        self.index = Index::new(CachedFile::from_parts(first, Arc::clone(&body_bytes)));
         self.db_state = DbState::Ready;
         let aliases = self.init_aliases();
         let (cnf_path, db_path) = (self.format_path(format::KPSE_CNF_FORMAT).unwrap_or_default(), self.format_path(format::KPSE_DB_FORMAT).unwrap_or_default());
@@ -448,18 +568,41 @@ impl Kpse {
         let envs = self.env_log.borrow_mut().take().unwrap_or_default();
         let stamps = sys::observe_take();
         let warnings = self.warnings_since(warned);
-        let bytes = make_file(&Facts {
-            key, envs: &envs, stamps: &stamps, recorded: &self.recorded[recorded..], warnings: &warnings, dir_list: &db.dir_list,
-            db_files: &db.files, aliases: &aliases, cnf_path: &cnf_path, db_path: &db_path, format_paths: &format_paths, cnf: &self.cnf, usable: db.usable,
-        }, &body);
+        let front = make_front(&Facts {
+            envs: &envs, stamps: &stamps, recorded: &self.recorded[recorded..], warnings: &warnings, dir_list: &db_dir_list,
+            db_files: &db_files, aliases: &aliases, cnf_path: &cnf_path, db_path: &db_path, format_paths: &format_paths, cnf: &self.cnf, usable: db_usable,
+        }, &body_at);
         if let Some(path) = file {
             if self.index_may_last(&stamps) {
+                let bytes = make_cached_file(key, &front, &body_bytes);
                 sys::publish_path(path, &bytes);
                 if let Some(d) = path.parent() { sys::cache_prune(d, "kpse-index-"); }
             }
         }
-        self.index = CachedFile::from_vec(bytes, key).and_then(Index::new);
+        self.index = Index::new(CachedFile::from_parts(front, body_bytes));
+        self.db_gen += 1;
+        self.lookup_gen += 1;
         self.cnf = HashMap::new();
+    }
+
+    pub(crate) fn re_record_from_index(&mut self) -> bool {
+        if !self.index_used { return false; }
+        let (recorded, warnings) = {
+            let Some(ix) = &self.index else { return false };
+            (
+                ix.list(H_RECORDED).into_iter().map(<[u8]>::to_vec).collect::<Vec<_>>(),
+                ix.list(H_WARNINGS).into_iter().map(<[u8]>::to_vec).collect::<Vec<_>>(),
+            )
+        };
+        self.recorded = recorded;
+        self.clear_warnings();
+        for w in warnings { self.say(&w); }
+        self.db_added.clear();
+        self.followup_search = false;
+        self.map = None;
+        self.map_files.clear();
+        self.lookup_gen += 1;
+        true
     }
 
     fn index_may_last(&self, stamps: &[(Vec<u8>, Stamp)]) -> bool {
@@ -476,9 +619,12 @@ impl Kpse {
         fresh.index_racy_ns = self.index_racy_ns;
         fresh.ensure_cnf();
         self.index = fresh.index.take();
+        self.db_gen += 1;
         self.alias = fresh.alias.take();
         self.casefold_memo = None;
         self.try_std_ext_memo = None;
+        self.nlink_for_leaf_memo = None;
+        self.lookup_gen += 1;
         self.index_used = false;
     }
 }

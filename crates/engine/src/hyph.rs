@@ -9,6 +9,40 @@ use crate::host::*;
 use crate::raw::*;
 use crate::state::*;
 
+const L2_CACHE_LEN: usize = 2048;
+
+pub struct HVars {
+    cached_lang: i32,
+    cached_lang_node: i32,
+    trie_ptr_seen: i32,
+    level1: [i32; 256],
+    level2: Vec<(i32, i32, i32)>,
+}
+
+impl Default for HVars {
+    fn default() -> Self {
+        Self {
+            cached_lang: -1,
+            cached_lang_node: 0,
+            trie_ptr_seen: 0,
+            level1: [0; 256],
+            level2: Vec::new(),
+        }
+    }
+}
+
+impl HVars {
+    fn clear(&mut self) {
+        self.cached_lang = -1;
+        self.cached_lang_node = 0;
+        self.trie_ptr_seen = 0;
+        self.level1 = [0; 256];
+        if !self.level2.is_empty() {
+            self.level2.fill((0, 0, 0));
+        }
+    }
+}
+
 impl Tex {
     /// §1072
     pub fn hyphenate(&mut self) {
@@ -655,6 +689,42 @@ impl Tex {
         }
     }
 
+    #[inline(always)]
+    fn trie_node_fast(&mut self, p: i32, mask: usize) -> i32 {
+        let tc = self.trie_c.at(p);
+        let to = self.trie_o[p];
+        let tl = self.trie_l[p];
+        let tr = self.trie_r[p];
+        let mut h = (tc as u64)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .wrapping_add((to as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9))
+            .wrapping_add((tl as u64).wrapping_mul(0x94D0_49BB_1331_11EB))
+            .wrapping_add((tr as u64).wrapping_mul(0x517C_C1B7_2722_0A95));
+        h ^= h >> 32;
+        let mut idx = (h as usize) & mask;
+        loop {
+            let q = self.trie_hash[idx as i32];
+            if q == 0 {
+                self.trie_hash[idx as i32] = p;
+                return p;
+            }
+            if self.trie_c.at(q) == tc && self.trie_o[q] == to && self.trie_l[q] == tl && self.trie_r[q] == tr {
+                return q;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    fn compress_trie_fast(&mut self, p: i32, mask: usize) -> i32 {
+        if p == 0 {
+            0
+        } else {
+            self.trie_l[p] = self.compress_trie_fast(self.trie_l[p], mask);
+            self.trie_r[p] = self.compress_trie_fast(self.trie_r[p], mask);
+            self.trie_node_fast(p, mask)
+        }
+    }
+
     /// §1126
     pub fn compress_trie(&mut self, p: i32) -> i32 {
         if p == 0 {
@@ -669,6 +739,20 @@ impl Tex {
     /// §1130
     pub fn first_fit(&mut self, p: i32) {
         let c = self.trie_c.at(p);
+        let mut sibs = [0i32; 260];
+        let mut nsib = 0usize;
+        let mut overflow_sib = 0i32;
+        let mut q = self.trie_r[p];
+        while q > 0 {
+            if nsib < sibs.len() {
+                sibs[nsib] = self.trie_c.at(q);
+                nsib += 1;
+            } else {
+                overflow_sib = q;
+                break;
+            }
+            q = self.trie_r[q];
+        }
         let mut z = self.trie_min[c];
         let h = 'found: loop {
             let h = z - c;
@@ -684,10 +768,13 @@ impl Tex {
             }
             'not_found: {
                 if self.trie_taken[h] { break 'not_found; }
-                let mut q = self.trie_r[p];
-                while q > 0 {
-                    if self.trie_link(h + self.trie_c.at(q)) == 0 { break 'not_found; }
-                    q = self.trie_r[q];
+                for &sc in &sibs[..nsib] {
+                    if self.trie_trl[h + sc] == 0 { break 'not_found; }
+                }
+                let mut oq = overflow_sib;
+                while oq > 0 {
+                    if self.trie_link(h + self.trie_c.at(oq)) == 0 { break 'not_found; }
+                    oq = self.trie_r[oq];
                 }
                 break 'found h;
             }
@@ -757,6 +844,62 @@ impl Tex {
         let (mut k, mut digit_sensed) = (0, false);
         self.hyf[0] = 0;
         loop {
+            if self.scanner_status == NORMAL
+                && (self.state() == MID_LINE || self.state() == SKIP_BLANKS)
+                && self.tracing_commands() <= 0
+                && self.tracing_macros() <= 0
+                && self.interrupt == 0
+                && self.loc() < self.limit()
+            {
+                let mut loc = self.loc();
+                let limit = self.limit();
+                let mut st = self.state();
+                while loc < limit {
+                    let b = self.buffer.at(loc);
+                    let cat = self.cat_code(b);
+                    if cat == LETTER || cat == OTHER_CHAR {
+                        if digit_sensed || b < b'0' as i32 || b > b'9' as i32 {
+                            let ch = if b == b'.' as i32 {
+                                0
+                            } else {
+                                let lc = self.lc_code(b);
+                                if lc == 0 {
+                                    break;
+                                }
+                                lc
+                            };
+                            if k < 63 {
+                                k += 1;
+                                self.hc[k] = ch;
+                                self.hyf[k] = 0;
+                                digit_sensed = false;
+                            }
+                        } else if k < 63 {
+                            self.hyf[k] = b - b'0' as i32;
+                            digit_sensed = true;
+                        }
+                        loc += 1;
+                        st = MID_LINE;
+                    } else if cat == SPACER {
+                        if st == MID_LINE {
+                            if k > 0 {
+                                self.set_loc(loc + 1);
+                                self.set_state(SKIP_BLANKS);
+                                self.hyph_insert_pattern(k);
+                                k = 0;
+                            }
+                            self.hyf[0] = 0;
+                            digit_sensed = false;
+                            st = SKIP_BLANKS;
+                        }
+                        loc += 1;
+                    } else {
+                        break;
+                    }
+                }
+                self.set_loc(loc);
+                self.set_state(st);
+            }
             self.get_x_token();
             match self.cur_cmd {
                 LETTER | OTHER_CHAR => {
@@ -805,15 +948,68 @@ impl Tex {
             if self.hyf[l] != 0 { v = self.new_trie_op(k - l, self.hyf[l], v); }
             if l > 0 { l -= 1; } else { break; }
         }
-        let mut q = 0;
-        self.hc[0] = self.cur_lang;
+        if self.trie_ptr < self.host.hv.hyph.trie_ptr_seen {
+            self.host.hv.hyph.clear();
+        }
+        let lang = self.cur_lang;
+        if self.host.hv.hyph.cached_lang != lang || self.host.hv.hyph.cached_lang_node == 0 {
+            let (mut q, mut p, mut first_child) = (0, self.trie_l[0], true);
+            while p > 0 && lang > self.trie_c.at(p) { q = p; p = self.trie_r[q]; first_child = false; }
+            if p == 0 || lang < self.trie_c.at(p) {
+                p = self.hyph_insert_trie_node(q, p, first_child, lang);
+            }
+            self.host.hv.hyph.cached_lang = lang;
+            self.host.hv.hyph.cached_lang_node = p;
+            self.host.hv.hyph.level1 = [0; 256];
+            let mut cnode = self.trie_l[p];
+            while cnode > 0 {
+                let ch = self.trie_c.at(cnode) as usize;
+                if ch < 256 {
+                    self.host.hv.hyph.level1[ch] = cnode;
+                }
+                cnode = self.trie_r[cnode];
+            }
+        }
+        let mut q = self.host.hv.hyph.cached_lang_node;
+        l += 1;
+        if l <= k {
+            let c = self.hc[l];
+            l += 1;
+            let hit = if (c as u32) < 256 { self.host.hv.hyph.level1[c as usize] } else { 0 };
+            if hit != 0 {
+                q = hit;
+            } else {
+                let (mut prev, mut p, mut first_child) = (q, self.trie_l[q], true);
+                while p > 0 && c > self.trie_c.at(p) { prev = p; p = self.trie_r[prev]; first_child = false; }
+                if p == 0 || c < self.trie_c.at(p) {
+                    p = self.hyph_insert_trie_node(prev, p, first_child, c);
+                }
+                if (c as u32) < 256 {
+                    self.host.hv.hyph.level1[c as usize] = p;
+                }
+                q = p;
+            }
+        }
+        self.host.hv.hyph.trie_ptr_seen = self.trie_ptr;
+        if self.host.hv.hyph.level2.is_empty() {
+            self.host.hv.hyph.level2.resize(L2_CACHE_LEN, (0, 0, 0));
+        }
         while l <= k {
             let c = self.hc[l];
             l += 1;
-            let (mut p, mut first_child) = (self.trie_l[q], true);
-            while p > 0 && c > self.trie_c.at(p) { q = p; p = self.trie_r[q]; first_child = false; }
-            if p == 0 || c < self.trie_c.at(p) { p = self.hyph_insert_trie_node(q, p, first_child, c); }
-            q = p;
+            let slot = (((q as u32).wrapping_mul(0x9E37_79B1) ^ (c as u32)) as usize) & (L2_CACHE_LEN - 1);
+            let (pq, pc, pchild) = self.host.hv.hyph.level2[slot];
+            if pq == q && pc == c && pchild != 0 {
+                q = pchild;
+            } else {
+                let parent = q;
+                let (mut p, mut first_child) = (self.trie_l[q], true);
+                while p > 0 && c > self.trie_c.at(p) { q = p; p = self.trie_r[q]; first_child = false; }
+                if p == 0 || c < self.trie_c.at(p) { p = self.hyph_insert_trie_node(q, p, first_child, c); }
+                self.host.hv.hyph.level2[slot] = (parent, c, p);
+                self.host.hv.hyph.trie_ptr_seen = self.trie_ptr;
+                q = p;
+            }
         }
         if self.trie_o[q] != MIN_TRIE_OP {
             self.print_err_s(b"Duplicate pattern");
@@ -881,10 +1077,23 @@ impl Tex {
                 self.trie_op_hash[k] = k;
             }
         }
-        for p in 0..=self.trie_size { self.trie_hash[p] = 0; }
-        let root = self.compress_trie(self.hyph_root()); self.set_hyph_root(root);
-        let root = self.compress_trie(self.trie_root()); self.set_trie_root(root);
-        for p in 0..=self.trie_ptr { self.trie_hash[p] = 0; }
+        self.host.hv.hyph.clear();
+        let cap = ((self.trie_ptr.max(0) as usize) * 2).next_power_of_two().max(1024);
+        if cap <= self.trie_size as usize {
+            let mask = cap - 1;
+            for p in 0..cap as i32 { self.trie_hash[p] = 0; }
+            let root = self.compress_trie_fast(self.hyph_root(), mask);
+            self.set_hyph_root(root);
+            let root = self.compress_trie_fast(self.trie_root(), mask);
+            self.set_trie_root(root);
+            let clear_end = (cap as i32).max(self.trie_ptr + 1);
+            for p in 0..clear_end { self.trie_hash[p] = 0; }
+        } else {
+            for p in 0..=self.trie_size { self.trie_hash[p] = 0; }
+            let root = self.compress_trie(self.hyph_root()); self.set_hyph_root(root);
+            let root = self.compress_trie(self.trie_root()); self.set_trie_root(root);
+            for p in 0..=self.trie_ptr { self.trie_hash[p] = 0; }
+        }
         for p in 0..=255 { self.trie_min[p] = p + 1; }
         self.set_trie_link(0, 1);
         self.trie_max = 0;

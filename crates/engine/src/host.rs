@@ -401,6 +401,110 @@ pub struct World {
     pub pass: Option<Box<PassRecord>>,
     /// The file [`World::read_part`] last read whole for a checkpoint or a pass, and what came of it.
     part_memo: Option<PartMemo>,
+    db_roots: Option<Vec<Vec<u8>>>,
+    read_hash_memo: std::collections::HashMap<Vec<u8>, (FileStat, u64)>,
+    tds_cache: std::collections::HashMap<Vec<u8>, (FileStat, Vec<u8>, u64)>,
+    tds_cache_bytes: usize,
+    tds_pack: Option<Option<TdsPack>>,
+    tds_pack_pending: std::collections::HashMap<Vec<u8>, PendingPackEntry>,
+    tds_pack_pending_bytes: usize,
+    pub tds_pack_ini: bool,
+}
+
+const TDS_PACK_MAGIC: &[u8; 8] = b"RSTEXPK1";
+const TDS_PACK_MAX_EMBED: usize = 512 * 1024;
+const TDS_PACK_MAX_TOTAL: usize = 8 * 1024 * 1024;
+const TDS_PACK_MAX_ENTRIES: usize = 4096;
+const TDS_PACK_ENTRY_BYTES: usize = 96;
+
+struct PendingPackEntry {
+    stat: FileStat,
+    perm: u64,
+    content_hash: u64,
+    bytes: Option<Vec<u8>>,
+}
+
+struct TdsPack {
+    view: platform::FileView,
+    entry_count: usize,
+    bucket_count: usize,
+    entries_off: usize,
+    paths_off: usize,
+    meta_end: usize,
+}
+
+impl TdsPack {
+    fn open(path: &std::path::Path) -> Option<TdsPack> {
+        let f = rstex_kpse::open_private(path)?;
+        let len = usize::try_from(f.metadata().ok()?.len()).ok()?;
+        if !(40..=16 * 1024 * 1024).contains(&len) { return None; }
+        let view = platform::FileView::new_lazy(&f, len)?;
+        let b = view.as_slice();
+        if b.get(0..8)? != TDS_PACK_MAGIC { return None; }
+        let entry_count = u64::from_le_bytes(b.get(8..16)?.try_into().ok()?) as usize;
+        let bucket_count = u64::from_le_bytes(b.get(16..24)?.try_into().ok()?) as usize;
+        let meta_end = u64::from_le_bytes(b.get(24..32)?.try_into().ok()?) as usize;
+        let meta_hash = u64::from_le_bytes(b.get(32..40)?.try_into().ok()?);
+        if !bucket_count.is_power_of_two() || bucket_count < entry_count.saturating_mul(2).max(16) { return None; }
+        let entries_off = 40usize.checked_add(bucket_count.checked_mul(4)?)?;
+        let paths_off = entries_off.checked_add(entry_count.checked_mul(TDS_PACK_ENTRY_BYTES)?)?;
+        if paths_off > meta_end || meta_end > b.len() { return None; }
+        let seed = (entry_count as u64) ^ ((bucket_count as u64).rotate_left(17)) ^ ((meta_end as u64).rotate_left(33));
+        if crate::checkpoint::xxh64(&b[40..meta_end], seed) != meta_hash { return None; }
+        Some(TdsPack { view, entry_count, bucket_count, entries_off, paths_off, meta_end })
+    }
+
+    #[inline]
+    fn u64_at(b: &[u8], off: usize) -> u64 {
+        u64::from_le_bytes(b[off..off + 8].try_into().unwrap())
+    }
+
+    fn entry_fields(&self, idx: usize) -> Option<(&[u8], FileStat, u64, u64, u64, u64, u64)> {
+        if idx >= self.entry_count { return None; }
+        let b = self.view.as_slice();
+        let e = self.entries_off + idx * TDS_PACK_ENTRY_BYTES;
+        let path_hash = Self::u64_at(b, e);
+        let size = Self::u64_at(b, e + 8);
+        let mtime = Self::u64_at(b, e + 16) as i64;
+        let mtime_nsec = Self::u64_at(b, e + 24) as i64;
+        let change = Self::u64_at(b, e + 32) as i64;
+        let inode = Self::u64_at(b, e + 40);
+        let perm = Self::u64_at(b, e + 48);
+        let content_hash = Self::u64_at(b, e + 56);
+        let path_off = usize::try_from(Self::u64_at(b, e + 64)).ok()?;
+        let path_len = usize::try_from(Self::u64_at(b, e + 72)).ok()?;
+        let data_off = Self::u64_at(b, e + 80);
+        let data_len = Self::u64_at(b, e + 88);
+        let ps = self.paths_off.checked_add(path_off)?;
+        let pe = ps.checked_add(path_len).filter(|&end| end <= self.meta_end)?;
+        let st = FileStat { size, mtime, mtime_nsec, change, inode, regular: true };
+        Some((&b[ps..pe], st, perm, content_hash, data_off, data_len, path_hash))
+    }
+
+    fn find(&self, path: &[u8], stat: &FileStat, perm: u64) -> Option<(Option<&[u8]>, u64)> {
+        if self.entry_count == 0 { return None; }
+        let b = self.view.as_slice();
+        let h = crate::checkpoint::xxh64(path, 0);
+        let mask = self.bucket_count - 1;
+        let mut slot = (h as usize) & mask;
+        loop {
+            let off = 40 + slot * 4;
+            let val = u32::from_le_bytes(b[off..off + 4].try_into().unwrap());
+            if val == 0 { return None; }
+            let idx = (val - 1) as usize;
+            let (epath, est, eperm, chash, data_off, data_len, phash) = self.entry_fields(idx)?;
+            if phash == h && epath == path {
+                if est != *stat || eperm != perm { return None; }
+                if data_off == u64::MAX { return Some((None, chash)); }
+                let ds = usize::try_from(data_off).ok()?;
+                let dl = usize::try_from(data_len).ok()?;
+                if dl as u64 != stat.size || ds < self.meta_end { return None; }
+                let de = ds.checked_add(dl).filter(|&end| end <= b.len())?;
+                return Some((Some(&b[ds..de]), chash));
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
 }
 
 /// A file in one state, by its stat, which was older than a tick of the clock, and the hash of what it held then.
@@ -420,13 +524,13 @@ impl World {
     /// Finds a file through the search path; a negative answer is an observation too.
     pub fn lookup(&mut self, name: &[u8], format: i32, must_exist: bool) -> Option<Vec<u8>> {
         let _p = crate::prof_scope!("kpse lookup");
-        let found = rstex_kpse::find_file(name, format, must_exist);
+        let (found, warnings) = rstex_kpse::find_file_with_warnings(name, format, must_exist);
         if self.recording { self.log.push(Observation::Lookup { name: name.to_vec(), format, must_exist, found: found.clone() }); }
         if let Some(p) = &mut self.pass {
             if found.is_none() { p.probes.push(name.to_vec()); }
             if p.collecting { p.asked.push(Observation::Lookup { name: name.to_vec(), format, must_exist, found: found.clone() }); }
         }
-        self.print_kpse_warnings();
+        if !warnings.is_empty() { for w in warnings { self.stderr_write(&w); } }
         found
     }
 
@@ -547,6 +651,10 @@ impl World {
         }
     }
 
+    fn recorder_flush_file(&mut self) {
+        if let Some(f) = &mut self.recorder_file { f.flush(); }
+    }
+
     /// `recorder_record_name`.  What kpathsea read since the last call comes first, since C records it as
     /// it reads, and that was before the name given here was found.
     fn recorder_record_name(&mut self, prefix: &[u8], name: &[u8]) {
@@ -559,7 +667,6 @@ impl World {
             f.byte(b' ');
             f.bytes(name);
             f.byte(b'\n');
-            f.flush();
         }
     }
 
@@ -573,7 +680,6 @@ impl World {
             let read_by_kpse = rstex_kpse::take_recorded();
             if let Some(f) = &mut self.recorder_file {
                 for r in &read_by_kpse { f.bytes(b"INPUT "); f.bytes(r); f.byte(b'\n'); }
-                f.flush();
             }
         }
     }
@@ -634,7 +740,11 @@ impl World {
         if p.number == 1 && p.seeded.is_none() && platform::file_stat(&path).is_none() {
             // A kill leaves no file that was not there.
             self.pass_keep(&path);
-            if std::fs::write(path_of(&path), SEED_AUX).is_ok() { if let Some(p) = &mut self.pass { p.seeded = Some(path); } }
+            if std::fs::write(path_of(&path), SEED_AUX).is_ok() {
+                self.invalidate_file_memo(&path);
+                rstex_kpse::advance_moment();
+                if let Some(p) = &mut self.pass { p.seeded = Some(path); }
+            }
         }
     }
 
@@ -699,6 +809,7 @@ impl World {
     pub(crate) fn pdf_made(&mut self, path: &[u8]) -> bool {
         let Some(p) = &mut self.pass else { return OutFile::create(path, false).is_some(); };
         let Ok(f) = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path_of(path)) else { return false; };
+        rstex_kpse::advance_moment();
         let inode = platform::file_stat(path).map_or(0, |s| s.inode);
         drop(f);
         p.held_pdf = Some((pass_path(path).to_vec(), inode));
@@ -709,24 +820,191 @@ impl World {
     #[cold]
     fn pass_uncover_pdf(&mut self) {
         if let Some((path, _)) = self.pass.as_mut().and_then(|p| p.held_pdf.take()) {
+            self.invalidate_file_memo(&path);
             let p = path_of(&path);
             // Unlink replaceable files before creating so any read-only `outcache` mapping of the old inode stays intact.
             if !platform::DOSISH && std::fs::symlink_metadata(&p).ok().is_some_and(|m| platform::replaceable(&m)) { let _ = std::fs::remove_file(&p); }
             let _ = std::fs::File::create(&p);
+            rstex_kpse::advance_moment();
         }
     }
 
     /// The file now holds what the job made, or has gone with it.
     pub(crate) fn pass_pdf_settled(&mut self) { if let Some(p) = &mut self.pass { p.held_pdf = None; } }
     /// A file is about to be read, or asked for its stat alone.  What is in a tree does not change because a document compiles, and a format is no side file.  The stat comes first, as for a checkpoint.
+    pub(crate) fn in_database_tree(&mut self, path: &[u8]) -> bool {
+        if !platform::is_absolute(path) { return false; }
+        let roots = self.db_roots.get_or_insert_with(rstex_kpse::db_roots);
+        roots.iter().any(|r| path.starts_with(r))
+    }
+
+    pub(crate) fn invalidate_file_memo(&mut self, path: &[u8]) {
+        self.read_hash_memo.remove(path);
+        if let Some((_, bytes, _)) = self.tds_cache.remove(path) {
+            self.tds_cache_bytes = self.tds_cache_bytes.saturating_sub(bytes.len());
+        }
+    }
+
+    pub(crate) fn clear_file_memos(&mut self) {
+        self.read_hash_memo.clear();
+        self.tds_cache.clear();
+        self.tds_cache_bytes = 0;
+        self.tds_pack_pending.clear();
+        self.tds_pack_pending_bytes = 0;
+    }
+
+    fn tds_pack_path() -> Option<std::path::PathBuf> {
+        if !platform::STAT_SEES_CONTENT || platform::env_var(b"RSTEX_NO_TDS_PACK").is_some() { return None; }
+        Some(rstex_kpse::cache_dir()?.join("tds-pack-v1.dat"))
+    }
+
+    fn tds_pack_get(&mut self) -> Option<&TdsPack> {
+        if self.tds_pack.is_none() {
+            let loaded = Self::tds_pack_path().and_then(|p| TdsPack::open(&p));
+            self.tds_pack = Some(loaded);
+        }
+        self.tds_pack.as_ref().and_then(|o| o.as_ref())
+    }
+
+    fn tds_pack_stage(&mut self, path: &[u8], stat: &FileStat, perm: u64, data: &[u8], hash: Option<u64>) -> u64 {
+        let h = hash.unwrap_or_else(|| crate::checkpoint::xxh64(data, 0));
+        if !self.tds_pack_ini
+            && platform::STAT_SEES_CONTENT
+            && platform::env_var(b"RSTEX_NO_TDS_PACK").is_none()
+            && self.tds_pack_pending.len() < TDS_PACK_MAX_ENTRIES
+            && !self.tds_pack_pending.contains_key(path)
+        {
+            let embed = data.len() <= TDS_PACK_MAX_EMBED && self.tds_pack_pending_bytes + data.len() <= TDS_PACK_MAX_TOTAL;
+            if embed { self.tds_pack_pending_bytes += data.len(); }
+            self.tds_pack_pending.insert(path.to_vec(), PendingPackEntry {
+                stat: stat.clone(),
+                perm,
+                content_hash: h,
+                bytes: embed.then(|| data.to_vec()),
+            });
+        }
+        h
+    }
+
+    pub(crate) fn flush_tds_pack(&mut self) {
+        if self.tds_pack_pending.is_empty() { return; }
+        let Some(pack_path) = Self::tds_pack_path() else {
+            self.tds_pack_pending.clear();
+            self.tds_pack_pending_bytes = 0;
+            return;
+        };
+        let existing = self.tds_pack.take().flatten().or_else(|| TdsPack::open(&pack_path));
+        struct Item<'a> {
+            path: &'a [u8],
+            stat: FileStat,
+            perm: u64,
+            chash: u64,
+            bytes: Option<&'a [u8]>,
+        }
+        let pending = core::mem::take(&mut self.tds_pack_pending);
+        self.tds_pack_pending_bytes = 0;
+        let mut items: Vec<Item<'_>> = Vec::with_capacity(pending.len() + existing.as_ref().map_or(0, |e| e.entry_count));
+        let mut total_data = 0usize;
+        for (p, e) in &pending {
+            let blen = e.bytes.as_ref().map_or(0, Vec::len);
+            let keep_bytes = e.bytes.as_deref().filter(|_| total_data + blen <= TDS_PACK_MAX_TOTAL);
+            if let Some(bs) = keep_bytes { total_data += bs.len(); }
+            items.push(Item { path: p.as_slice(), stat: e.stat.clone(), perm: e.perm, chash: e.content_hash, bytes: keep_bytes });
+        }
+        if let Some(ex) = &existing {
+            let b = ex.view.as_slice();
+            for i in 0..ex.entry_count {
+                if items.len() >= TDS_PACK_MAX_ENTRIES { break; }
+                let Some((epath, est, eperm, chash, data_off, data_len, _)) = ex.entry_fields(i) else { continue };
+                if pending.contains_key(epath) { continue; }
+                let ebytes = if data_off != u64::MAX {
+                    let Some(ds) = usize::try_from(data_off).ok() else { continue };
+                    let Some(dl) = usize::try_from(data_len).ok() else { continue };
+                    if ds < ex.meta_end || dl != est.size as usize || ds + dl > b.len() { continue; }
+                    if total_data + dl <= TDS_PACK_MAX_TOTAL {
+                        total_data += dl;
+                        Some(&b[ds..ds + dl])
+                    } else { None }
+                } else { None };
+                items.push(Item { path: epath, stat: est, perm: eperm, chash, bytes: ebytes });
+            }
+        }
+        let n = items.len();
+        if n == 0 { return; }
+        let bucket_count = (n * 2).next_power_of_two().max(16);
+        let mask = bucket_count - 1;
+        let paths_len: usize = items.iter().map(|it| it.path.len()).sum();
+        let entries_off = 40 + bucket_count * 4;
+        let paths_off = entries_off + n * TDS_PACK_ENTRY_BYTES;
+        let meta_end = paths_off + paths_len;
+        let mut out = Vec::with_capacity(meta_end + total_data);
+        out.resize(meta_end, 0);
+        let mut cur_path_off = 0usize;
+        let mut cur_data_off = meta_end;
+        for (idx, it) in items.iter().enumerate() {
+            let phash = crate::checkpoint::xxh64(it.path, 0);
+            let mut slot = (phash as usize) & mask;
+            loop {
+                let boff = 40 + slot * 4;
+                if out[boff..boff + 4] == [0, 0, 0, 0] {
+                    out[boff..boff + 4].copy_from_slice(&((idx as u32) + 1).to_le_bytes());
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+            let (doff, dlen) = match it.bytes {
+                Some(bs) => {
+                    let o = cur_data_off as u64;
+                    out.extend_from_slice(bs);
+                    cur_data_off += bs.len();
+                    (o, bs.len() as u64)
+                }
+                None => (u64::MAX, it.stat.size),
+            };
+            out[paths_off + cur_path_off..paths_off + cur_path_off + it.path.len()].copy_from_slice(it.path);
+            let e = entries_off + idx * TDS_PACK_ENTRY_BYTES;
+            let words = [
+                phash,
+                it.stat.size,
+                it.stat.mtime as u64,
+                it.stat.mtime_nsec as u64,
+                it.stat.change as u64,
+                it.stat.inode,
+                it.perm,
+                it.chash,
+                cur_path_off as u64,
+                it.path.len() as u64,
+                doff,
+                dlen,
+            ];
+            for (k, w) in words.iter().enumerate() {
+                out[e + k * 8..e + k * 8 + 8].copy_from_slice(&w.to_le_bytes());
+            }
+            cur_path_off += it.path.len();
+        }
+        out[0..8].copy_from_slice(TDS_PACK_MAGIC);
+        out[8..16].copy_from_slice(&(n as u64).to_le_bytes());
+        out[16..24].copy_from_slice(&(bucket_count as u64).to_le_bytes());
+        out[24..32].copy_from_slice(&(meta_end as u64).to_le_bytes());
+        let seed = (n as u64) ^ ((bucket_count as u64).rotate_left(17)) ^ ((meta_end as u64).rotate_left(33));
+        let meta_hash = crate::checkpoint::xxh64(&out[40..meta_end], seed);
+        out[32..40].copy_from_slice(&meta_hash.to_le_bytes());
+        rstex_kpse::publish_path(&pack_path, &out);
+    }
+
     #[inline]
-    fn pass_note_read(&mut self, path: &[u8]) { if self.pass.is_some() { self.pass_note_read_now(path); } }
-    fn pass_note_read_now(&mut self, path: &[u8]) {
+    fn pass_note_read(&mut self, path: &[u8]) { if self.pass.is_some() { let _ = self.pass_note_read_now(path); } }
+    #[inline]
+    fn pass_note_read_stat(&mut self, path: &[u8]) -> Option<Option<FileStat>> {
+        if self.pass.is_some() { self.pass_note_read_now(path) } else { None }
+    }
+    fn pass_note_read_now(&mut self, path: &[u8]) -> Option<Option<FileStat>> {
         if self.pass.as_ref().is_some_and(|p| p.held_pdf.as_ref().is_some_and(|h| h.0 == pass_path(path))) { self.pass_uncover_pdf(); }
-        if platform::is_absolute(path) && rstex_kpse::with_global(|k| k.in_database_tree(path)) { return; }
-        let Some(p) = &mut self.pass else { return };
-        if p.file(path).is_some_and(|f| f.read.is_some() || f.written || f.main_output || f.written_alias) { return; }
-        if let Some(st) = platform::file_stat(path).filter(|s| s.regular) {
+        if self.in_database_tree(path) { return None; }
+        let Some(p) = &mut self.pass else { return None };
+        if p.file(path).is_some_and(|f| f.read.is_some() || f.written || f.main_output || f.written_alias) { return None; }
+        let stat = platform::file_stat(path);
+        if let Some(st) = stat.as_ref().filter(|s| s.regular) {
             let the_pdf = p.held_pdf.as_ref().is_some_and(|h| h.1 != 0 && h.1 == st.inode);
             // A whole path, a `..`, a link: the name is not the one the pass writes by, and the file is.
             let alias = !the_pdf && p.list.iter().any(|(q, f)| f.written && !f.main_output && platform::same_file(q, path));
@@ -735,17 +1013,19 @@ impl World {
             if the_pdf {
                 f.main_output = true;
                 self.pass_uncover_pdf();
-            } else if alias { f.written_alias = true; } else { f.read = Some(st); }
+            } else if alias { f.written_alias = true; } else { f.read = Some(st.clone()); }
         }
+        Some(stat)
     }
 
     /// What the read of a file gave, which is at hand: a hash of a text file is a few microseconds, and most of what a document reads lies in a tree.
-    fn pass_note_content(&mut self, path: &[u8], data: &[u8]) {
+    fn pass_note_content(&mut self, path: &[u8], data: &[u8], hash: &mut Option<u64>) {
         let Some(p) = &mut self.pass else { return };
         let Some(&n) = p.index.get(pass_path(path)) else { return };
         let f = &mut p.list[n].1;
         if f.read.is_some() && !f.written && f.before.is_none() {
-            f.before = Some(crate::checkpoint::xxh64(data, 0));
+            let h = *hash.get_or_insert_with(|| crate::checkpoint::xxh64(data, 0));
+            f.before = Some(h);
             f.cut_short = !matches!(data.last(), None | Some(b'\n' | b'\r'));
             if path.ends_with(b".aux") { f.before_bytes = Some(data.to_vec()); }
         }
@@ -777,10 +1057,13 @@ impl World {
         let mut digest = 0;
         for o in log.clone() {
             match o {
-                Observation::Read { path, stat: Some(_), kind: ReadKind::Project, .. } => {
-                    self.pass_note_read_now(path);
+                Observation::Read { path, stat: Some(_), hash, kind: ReadKind::Project, .. } => {
+                    let _ = self.pass_note_read_now(path);
                     // What it read has just been validated, so the file says the same.  What is kept of a `.aux`, and a file only part read, take a read.
-                    if let Ok(data) = std::fs::read(path_of(path)) { self.pass_note_content(path, &data); }
+                    if let Ok(data) = std::fs::read(path_of(path)) {
+                        let mut h = (*hash != 0).then_some(*hash);
+                        self.pass_note_content(path, &data, &mut h);
+                    }
                     // What was found has just been hashed once, and for a file read twice a word is all this takes.
                     let before = self.pass.as_ref().and_then(|p| p.file(path)).and_then(|f| f.before).unwrap_or(0);
                     digest = pass_digest_step(digest, path, before);
@@ -845,24 +1128,41 @@ impl World {
     // ---- files ----
 
     /// `remove(path)`: `remove_pdffile`, on a fatal error.
-    pub fn remove_file(&mut self, path: &[u8]) -> bool { std::fs::remove_file(path_of(path)).is_ok() }
+    pub fn remove_file(&mut self, path: &[u8]) -> bool {
+        self.invalidate_file_memo(path);
+        let ok = std::fs::remove_file(path_of(path)).is_ok();
+        if ok { rstex_kpse::advance_moment(); }
+        ok
+    }
     /// C's `remove`: a directory goes too, if it is empty.  Most often there is nothing there, which the first call says.
     pub fn remove_path(&mut self, path: &[u8]) -> std::io::Result<()> {
+        self.invalidate_file_memo(path);
         let p = path_of(path);
-        match std::fs::remove_file(&p) {
+        let r = match std::fs::remove_file(&p) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound && std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) => std::fs::remove_dir(&p),
             r => r,
-        }
+        };
+        if r.is_ok() { rstex_kpse::advance_moment(); }
+        r
     }
 
     /// `remove`, and whether it failed with `EACCES`, which SyncTeX reports.
     pub fn remove_path_denied(&mut self, path: &[u8]) -> bool { self.remove_path(path).is_err_and(|e| platform::is_access_denied(&e)) }
     /// `rename`.
-    pub fn rename_file(&mut self, from: &[u8], to: &[u8]) -> bool { std::fs::rename(path_of(from), path_of(to)).is_ok() }
+    pub fn rename_file(&mut self, from: &[u8], to: &[u8]) -> bool {
+        self.invalidate_file_memo(from);
+        self.invalidate_file_memo(to);
+        let ok = std::fs::rename(path_of(from), path_of(to)).is_ok();
+        if ok { rstex_kpse::advance_moment(); }
+        ok
+    }
     /// A whole file, published by rename as the PDF is: a viewer may have it open.
     pub fn write_and_publish(&mut self, path: &[u8], bytes: &[u8]) -> bool {
+        self.invalidate_file_memo(path);
         let tmp = [path, b".rstex-tmp"].concat();
-        std::fs::write(path_of(&tmp), bytes).is_ok() && platform::publish(&tmp, path).is_ok()
+        let ok = std::fs::write(path_of(&tmp), bytes).is_ok() && platform::publish(&tmp, path).is_ok();
+        rstex_kpse::advance_moment();
+        ok
     }
 
     /// What the log has gained since it had `asked` entries was asked by a primitive that makes tokens of the answer and keeps nothing else of it, `\\pdffilesize`, `\\pdffilemoddate`, `\\pdfmdfivesum`, `\\pdffiledump`,
@@ -886,35 +1186,125 @@ impl World {
     /// A file opened and read, with what a pass and a checkpoint keep of that: what is not a regular file a [`Opened::Stream`] if `stream`.
     fn open_noted(&mut self, path: &[u8], stream: bool) -> Option<Opened> {
         let _p = crate::prof_scope!("file read");
-        self.pass_note_read(path);
+        if self.recorder_enabled && path.ends_with(b".fls") { self.recorder_flush_file(); }
+        let pre_stat = self.pass_note_read_stat(path);
         // The stat first: if the file changes in between, it is the stat that is old, and a later run sees a difference.
         let collecting = self.pass.as_ref().is_some_and(|p| p.collecting);
-        let need_stat = self.recording || collecting;
-        let stat = if need_stat { platform::file_stat(path) } else { None };
+        let in_db = self.in_database_tree(path);
+        let pack_active = in_db && platform::STAT_SEES_CONTENT && platform::env_var(b"RSTEX_NO_TDS_PACK").is_none();
+        let need_stat = self.recording || collecting || pack_active;
+        let (stat, perm) = if let Some(ps) = pre_stat {
+            (ps, 0)
+        } else if pack_active {
+            match platform::file_stat_perm(path) {
+                Some((s, p)) => (Some(s), p),
+                None => (None, 0),
+            }
+        } else if need_stat {
+            (platform::file_stat(path), 0)
+        } else {
+            (None, 0)
+        };
+        let mut cached_hash: Option<u64> = None;
+        let mut packed_hit = false;
         let opened = match &stat {
-            Some(s) if s.regular => open_regular_file(path, s.size),
+            Some(s) if s.regular => {
+                if let Some((cst, cdata, chash)) = self.tds_cache.get(path) {
+                    if *cst == *s {
+                        cached_hash = Some(*chash);
+                        packed_hit = true;
+                        Some(Opened::Whole(cdata.clone()))
+                    } else if pack_active && crate::checkpoint::stamp_is_settled(s) {
+                        if let Some((opt_bytes, h)) = self.tds_pack_get().and_then(|pk| pk.find(path, s, perm)) {
+                            cached_hash = Some(h);
+                            packed_hit = true;
+                            match opt_bytes {
+                                Some(bytes) => Some(Opened::Whole(bytes.to_vec())),
+                                None => open_regular_file(path, s.size),
+                            }
+                        } else { open_regular_file(path, s.size) }
+                    } else { open_regular_file(path, s.size) }
+                } else if pack_active && crate::checkpoint::stamp_is_settled(s) {
+                    if let Some((opt_bytes, h)) = self.tds_pack_get().and_then(|pk| pk.find(path, s, perm)) {
+                        cached_hash = Some(h);
+                        packed_hit = true;
+                        match opt_bytes {
+                            Some(bytes) => Some(Opened::Whole(bytes.to_vec())),
+                            None => open_regular_file(path, s.size),
+                        }
+                    } else { open_regular_file(path, s.size) }
+                } else { open_regular_file(path, s.size) }
+            }
             None if need_stat => None,
             _ => open_file(path, stream),
         };
+        if !packed_hit && pack_active {
+            if let (Some(s), Some(Opened::Whole(d))) = (&stat, &opened) {
+                if s.regular && crate::checkpoint::stamp_is_settled(s) {
+                    let h = self.tds_pack_stage(path, s, perm, d, cached_hash);
+                    cached_hash = Some(h);
+                }
+            }
+        }
+        if cached_hash.is_none() {
+            if let (Some(s), Some(Opened::Whole(d))) = (&stat, &opened) {
+                if s.regular && d.len() <= 131_072 && self.tds_cache_bytes + d.len() <= 4 * 1024 * 1024 && in_db {
+                    if let Some(mh) = self.read_hash_memo.get(path).and_then(|(mst, mh)| (*mst == *s).then_some(*mh)) {
+                        cached_hash = Some(mh);
+                        self.tds_cache_bytes += d.len();
+                        self.tds_cache.insert(path.to_vec(), (s.clone(), d.clone(), mh));
+                    }
+                }
+            }
+        }
+        let stat_for_note = if self.recording || collecting { stat } else { None };
         // Of a stream nothing is read yet, and what it gives cannot be asked again: a hard taint.
         let data = match &opened {
             Some(Opened::Whole(d)) => Some(&d[..]),
             Some(Opened::Stream(_)) => Some(&[][..]),
             None => None,
         };
-        self.note_read(path, stat, data, false);
+        self.note_read_with_hash(path, stat_for_note, data, false, cached_hash);
         opened
     }
 
     /// What a pass and a checkpoint keep of a read, once it is done: what it gave, `None` if it failed, and the stat from before it.
     fn note_read(&mut self, path: &[u8], stat: Option<FileStat>, data: Option<&[u8]>, is_format: bool) {
-        if !is_format { if let Some(d) = data { self.pass_note_content(path, d); } } if self.pass.as_ref().is_some_and(|p| p.collecting) {
-            let hash = data.map_or(0, |d| crate::checkpoint::xxh64(d, 0));
+        self.note_read_with_hash(path, stat, data, is_format, None);
+    }
+
+    fn note_read_with_hash(&mut self, path: &[u8], stat: Option<FileStat>, data: Option<&[u8]>, is_format: bool, pre_hash: Option<u64>) {
+        let mut cached_hash: Option<u64> = pre_hash;
+        let need_hash = !is_format && data.is_some() && (self.pass.is_some() || self.recording);
+        if need_hash && cached_hash.is_none() {
+            if let Some(st) = &stat {
+                if let Some((mst, mh)) = self.read_hash_memo.get(path) {
+                    if *mst == *st { cached_hash = Some(*mh); }
+                }
+            }
+        }
+        if !is_format { if let Some(d) = data { self.pass_note_content(path, d, &mut cached_hash); } }
+        if self.pass.as_ref().is_some_and(|p| p.collecting) {
+            let hash = data.map_or(0, |d| *cached_hash.get_or_insert_with(|| crate::checkpoint::xxh64(d, 0)));
             if let Some(p) = &mut self.pass {
                 p.asked.push(Observation::Read { path: path.to_vec(), stat: stat.clone().filter(|_| data.is_some()), hash, prefix: None, kind: ReadKind::Project });
             }
         }
-        if self.recording { self.checkpoint_note_read(path, stat, data, is_format); }
+        if self.recording {
+            let hash = match data {
+                Some(_) if is_format => Some(0),
+                Some(d) => Some(*cached_hash.get_or_insert_with(|| crate::checkpoint::xxh64(d, 0))),
+                None => None,
+            };
+            self.checkpoint_note_read_hash(path, stat.clone(), hash, is_format);
+        }
+        if !is_format {
+            if let (Some(st), Some(h)) = (stat, cached_hash) {
+                if data.is_some() && self.read_hash_memo.len() < 1024 {
+                    self.read_hash_memo.insert(path.to_vec(), (st, h));
+                }
+            }
+        }
     }
 
     /// `\\pdffiledump` of texmfmp.c: `fopen`, `fseek` to `offset` and `fread` of `len` bytes, and no more of the file, which a document may dump in
@@ -931,6 +1321,7 @@ impl World {
     /// for the `.fls` file.
     pub fn can_read(&mut self, path: &[u8]) -> bool { self.read_part_unrecorded(path, 0, 0).is_some() }
     fn read_part_unrecorded(&mut self, path: &[u8], offset: i64, len: usize) -> Option<Vec<u8>> {
+        if self.recorder_enabled && path.ends_with(b".fls") { self.recorder_flush_file(); }
         let noted = self.recording || self.pass.is_some();
         let stat = if noted { platform::file_stat(path) } else { None };
         let again = match (&stat, &self.part_memo) {
@@ -997,7 +1388,23 @@ impl World {
     /// only once the engine has read the file itself, in its turn, and found these bytes: `pdffont::T1Ahead`.
     pub fn read_ahead(path: &[u8]) -> Option<Vec<u8>> { std::fs::read(path_of(path)).ok() }
     /// The contents of a file that has already counted as read.
-    pub fn read_quietly(&mut self, path: &[u8]) -> Option<Vec<u8>> { read_whole(path) }
+    pub fn read_quietly(&mut self, path: &[u8]) -> Option<Vec<u8>> {
+        if self.in_database_tree(path) && platform::STAT_SEES_CONTENT && platform::env_var(b"RSTEX_NO_TDS_PACK").is_none() {
+            let (s, perm) = platform::file_stat_perm(path)?;
+            if s.regular && crate::checkpoint::stamp_is_settled(&s) {
+                if let Some((cst, cdata, _)) = self.tds_cache.get(path) {
+                    if *cst == s { return Some(cdata.clone()); }
+                }
+                if let Some((Some(bytes), _)) = self.tds_pack_get().and_then(|pk| pk.find(path, &s, perm)) {
+                    return Some(bytes.to_vec());
+                }
+                let data = read_whole(path)?;
+                let _ = self.tds_pack_stage(path, &s, perm, &data, None);
+                return Some(data);
+            }
+        }
+        read_whole(path)
+    }
     /// What `open_in` puts in the file table for `path`: a format is opened, for `image.rs` to take what it wants, a regular file is read whole,
     /// and what is not one, a device or a FIFO, is read as `input_ln` asks for it.
     fn open_slot(&mut self, path: &[u8], format: i32) -> Option<Slot> {
@@ -1037,6 +1444,7 @@ impl World {
     /// `\pdffilesize`: of a file the run wrote, the answer is the run's own too.
     pub fn stat_size(&mut self, path: &[u8]) -> Option<FileStat> { self.stat_kind(path, true) }
     fn stat_kind(&mut self, path: &[u8], size_only: bool) -> Option<FileStat> {
+        if self.recorder_enabled && path.ends_with(b".fls") { self.recorder_flush_file(); }
         self.pass_note_read(path);
         let st = platform::file_stat(path);
         if let Some(p) = self.pass.as_mut().filter(|p| p.collecting) {
@@ -1077,29 +1485,41 @@ impl World {
     /// `\write18`: runs a command through the shell.  A hard taint.  The child gets what C has put in
     /// the environment: `SELFAUTO*`, `progname`, `engine`, `TEXMF_OUTPUT_DIRECTORY`.
     pub fn shell(&mut self, command: &[u8]) -> i32 {
+        self.recorder_flush_file();
+        self.clear_file_memos();
         self.pass_uncover_pdf();
         self.pass_stop_collecting();
         self.done_once = true;
         self.mark_taint_because(Taint::Hard, "\\write18");
-        platform::shell(command, &rstex_kpse::child_env())
+        let r = platform::shell(command, &rstex_kpse::child_env());
+        rstex_kpse::advance_moment();
+        r
     }
 
     /// `popen(command, "r")`, read to its end.  A hard taint.
     pub fn popen_read(&mut self, command: &[u8]) -> Option<Vec<u8>> {
+        self.recorder_flush_file();
+        self.clear_file_memos();
         self.pass_uncover_pdf();
         self.pass_stop_collecting();
         self.done_once = true;
         self.mark_taint_because(Taint::Hard, "pipe input");
-        platform::popen_read(command, &rstex_kpse::child_env())
+        let r = platform::popen_read(command, &rstex_kpse::child_env());
+        rstex_kpse::advance_moment();
+        r
     }
 
     /// `popen(command, "w")`.  A hard taint.
     fn popen_write(&mut self, command: &[u8]) -> Option<std::process::Child> {
+        self.recorder_flush_file();
+        self.clear_file_memos();
         self.pass_uncover_pdf();
         self.pass_stop_collecting();
         self.done_once = true;
         self.mark_taint_because(Taint::Hard, "pipe output");
-        platform::popen_write(command, &rstex_kpse::child_env())
+        let r = platform::popen_write(command, &rstex_kpse::child_env());
+        rstex_kpse::advance_moment();
+        r
     }
 
     /// A line from the terminal, without its terminator; `None` at end of file.  A hard taint.  Like
@@ -1155,6 +1575,7 @@ impl World {
 
     /// Every file that `keep_output` saw as it was.
     pub(crate) fn restore_kept_outputs(&mut self) {
+        self.clear_file_memos();
         // The last first: the same file by another spelling then ends as it was first seen.
         for (path, old) in core::mem::take(&mut self.kept_outputs).into_iter().rev() {
             let _ = match old {
@@ -1162,6 +1583,7 @@ impl World {
                 Kept::Bytes(None) => std::fs::remove_file(path_of(&path)),
                 Kept::Aside(aside) => std::fs::rename(path_of(&aside), path_of(&path)),
             };
+            rstex_kpse::advance_moment();
         }
     }
 
@@ -1521,6 +1943,24 @@ impl OutFile {
         self.total += s.len() as u64;
         if let Some(j) = &mut self.journal { j.extend_from_slice(s); }
     }
+    pub(crate) fn write_slices(&mut self, parts: &[&[u8]]) {
+        self.flush();
+        if let Some(j) = &mut self.journal { for p in parts { j.extend_from_slice(p); } }
+        let mut slices: Vec<std::io::IoSlice<'_>> = parts.iter().map(|p| std::io::IoSlice::new(p)).collect();
+        let mut rest = &mut slices[..];
+        while !rest.is_empty() {
+            let wrote = match &mut self.sink {
+                Sink::File(f) => f.write_vectored(rest),
+                _ => Ok(rest.iter().map(|s| s.len()).sum()),
+            };
+            match wrote {
+                Ok(0) => { self.failed.get_or_insert(std::io::ErrorKind::WriteZero.into()); break; }
+                Ok(n) => { self.total += n as u64; std::io::IoSlice::advance_slices(&mut rest, n); }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => { self.failed.get_or_insert(e); break; }
+            }
+        }
+    }
     /// These, one after the other, in as few calls as the system takes: no copy, and no page for one.
     pub(crate) fn parts(&mut self, parts: &[Vec<u8>]) {
         self.flush();
@@ -1738,6 +2178,8 @@ pub struct HostVars {
     pub pdffont: crate::pdffont::HVars,
     pub image: crate::image::HVars,
     pub native: crate::native::HVars,
+    pub expl3: crate::native_expl3::HVars,
+    pub hyph: crate::hyph::HVars,
     pub session: crate::session::HVars,
     pub main: crate::main::HVars,
     pub ext: crate::ext::HVars,
@@ -1770,7 +2212,7 @@ impl Host {
 
     /// `update_terminal`, §34.
     pub fn term_flush(&mut self) {
-        // In this crate's unit tests the terminal is the buffer: `toks::testkit::printed` takes what is in it.
+        // In this crate's unit tests the terminal stays in `term_buf` instead of writing to the host terminal.
         if cfg!(not(test)) && !self.term_buf.is_empty() {
             let b = core::mem::take(&mut self.term_buf);
             match &mut self.term_capture {
@@ -1839,27 +2281,8 @@ pub(crate) fn byte_order_mark(data: &[u8]) -> usize {
 /// eight elsewhere; a line is 40 bytes or so, and this is the only look at most of them.
 #[inline]
 pub(crate) fn host_line_end(data: &[u8]) -> usize {
-    #[cfg(target_arch = "x86_64")]
-    return host_line_end_sixteen(data);
-    #[cfg(not(target_arch = "x86_64"))]
+    if let Some(n) = platform::find_line_end(data) { return n; }
     host_line_end_words(data)
-}
-
-/// `host_line_end` sixteen bytes at a time.  Safe code that LLVM makes into SSE2, which every x86-64 has: a load, two
-/// compares, an or and a mask of the bytes' high bits.  What is left after the last whole sixteen goes eight at a time.
-/// Not on other machines, where a mask of a vector's bytes takes more than this saves.
-#[cfg(target_arch = "x86_64")]
-#[inline]
-fn host_line_end_sixteen(data: &[u8]) -> usize {
-    let (chunks, rest) = data.as_chunks::<16>();
-    let mut at = 0;
-    for c in chunks {
-        let mut m = 0u32;
-        for (i, &b) in c.iter().enumerate() { m |= (((b == b'\n') | (b == b'\r')) as u32) << i; }
-        if m != 0 { return at + m.trailing_zeros() as usize; }
-        at += 16;
-    }
-    at + host_line_end_words(rest)
 }
 
 /// `host_line_end` eight bytes at a time, with the usual test for a zero byte in a word.
@@ -1989,6 +2412,7 @@ impl Tex {
         self.host.files[f as usize] = slot;
         // An empty file gives -1 here, and read_font_info then finds the file bad.
         if format == KPSE_TFM_FORMAT { self.tfm_temp = self.getc(f); }
+        else if self.ini_version && format == KPSE_TEX_FORMAT { self.expl3_on_open_in(f, &name); }
         true
     }
 
@@ -2013,6 +2437,8 @@ impl Tex {
             }
         }
         let Some(slot) = slot else { return false; };
+        self.host.world.invalidate_file_memo(&path);
+        rstex_kpse::advance_moment();
         self.host.files[f as usize] = slot;
         if path != name { self.set_name_of_file(&path); }
         if self.host.world.recording && f != LOG_FILE { self.host.world.checkpoint_note_open_out(&path); }
@@ -2083,7 +2509,10 @@ impl Tex {
     /// `a_close(f)`; closing a closed file is harmless.
     pub fn a_close(&mut self, f: FileId) {
         if let Slot::Out(o) = &mut self.host.files[f as usize] {
-            if let Some(j) = o.journal.take() { let path = o.path.clone(); self.host.world.checkpoint_note_close_out(&path, j); }
+            let path = o.path.clone();
+            if let Some(j) = o.journal.take() { self.host.world.checkpoint_note_close_out(&path, j); }
+            self.host.world.invalidate_file_memo(&path);
+            rstex_kpse::advance_moment();
         }
         self.host.files[f as usize] = Slot::Closed;
     }
@@ -2096,16 +2525,20 @@ impl Tex {
         if let Slot::Pdf(p) = core::mem::take(&mut self.host.files[PDF_FILE as usize]) {
             self.host.world.pass_pdf_settled();
             self.host.world.remove_file(&p.path);
+            rstex_kpse::advance_moment();
         }
     }
     /// `w_close(f)`.  A format that was being written takes its name here.
     pub fn w_close(&mut self, f: FileId) {
         if let Slot::Out(o) = &mut self.host.files[f as usize] {
+            let path = o.path.clone();
             if let Err(e) = o.publish() {
                 let msg = format!("! Could not write {}: {}.\n", String::from_utf8_lossy(&o.path), platform::os_error_text(&e));
                 self.host.world.stderr_write(msg.as_bytes());
                 self.uexit(1);
             }
+            self.host.world.invalidate_file_memo(&path);
+            rstex_kpse::advance_moment();
         }
         self.host.files[f as usize] = Slot::Closed;
     }
@@ -2244,6 +2677,7 @@ impl Tex {
         // Dropping the slots flushes every output stream, and drops any mapped old PDF before `pass_over`.
         for s in self.host.files.iter_mut() { *s = Slot::Closed; }
         self.host.hv.outcache.drop_old();
+        self.host.world.flush_tds_pack();
         let code = if self.host.world.pass.is_some() { self.pass_over(code) } else { code };
         let code = if self.host.hv.session.config.is_some() { self.session_at_exit(code) } else { code };
         self.host.world.exit(code)

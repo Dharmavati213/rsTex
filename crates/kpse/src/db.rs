@@ -19,6 +19,21 @@ pub(crate) struct Db {
     pub(crate) usable: bool,
 }
 
+fn find_nl(data: &[u8]) -> usize {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    const HIGHS: u64 = 0x8080_8080_8080_8080;
+    const NLS: u64 = ONES * (b'\n' as u64);
+    let mut chunks = data.chunks_exact(8);
+    let mut at = 0;
+    for w in &mut chunks {
+        let x = u64::from_le_bytes(w.try_into().unwrap()) ^ NLS;
+        let z = x.wrapping_sub(ONES) & !x & HIGHS;
+        if z != 0 { return at + (z.trailing_zeros() / 8) as usize; }
+        at += 8;
+    }
+    at + chunks.remainder().iter().position(|&c| c == b'\n').unwrap_or(chunks.remainder().len())
+}
+
 fn ignore_dir_p(dirname: &[u8]) -> bool {
     (1..dirname.len()).any(|p| dirname[p] == b'.' && is_dir_sep_ch(dirname[p - 1]) && at(dirname, p + 1) != 0 && !is_dir_sep_ch(at(dirname, p + 1)))
 }
@@ -32,7 +47,7 @@ impl Db {
 
     fn build(&mut self, start: usize, top_dir: &[u8]) -> u32 {
         let region = &self.text[start..];
-        if region.contains(&0) || region.contains(&b'\r') {
+        if region.iter().any(|&c| c == 0 || c == b'\r') {
             let clean = read_lines(region);
             self.text.truncate(start);
             for l in clean { self.text.extend_from_slice(&l); self.text.push(b'\n'); }
@@ -42,7 +57,7 @@ impl Db {
         self.entries.reserve((end - start) / 16);
         let (mut file_count, mut cur_dir, mut p) = (0, None, start);
         while p < end {
-            let nl = self.text[p..end].iter().position(|&c| c == b'\n').map_or(end, |i| p + i);
+            let nl = p + find_nl(&self.text[p..end]);
             let len = nl - p;
             let (a, b) = (self.text[p], if len > 1 { self.text[p + 1] } else { 0 });
             if len > 0 && self.text[nl - 1] == b':' && absolute_p(&self.text[p..nl], true) {
@@ -147,17 +162,28 @@ pub(crate) fn alias_parse(table: &mut HashMap<Vec<u8>, Vec<Vec<u8>>>, text: &[u8
     }
 }
 
+pub(crate) struct DbNameCand {
+    sub: Vec<u8>,
+    base: Vec<u8>,
+    ctry: Vec<u8>,
+    dir_ids: Vec<u32>,
+    added_dirs: Vec<usize>,
+}
+
 impl Kpse {
-    pub(crate) fn init_db(&mut self) -> Db {
+    pub(crate) fn find_unique_db_files(&mut self) -> Vec<Vec<u8>> {
+        let Some(st) = self.init_format(format::KPSE_DB_FORMAT) else { return Vec::new() };
+        let names = [b"ls-r".to_vec(), b"ls-R".to_vec()];
+        let db_files = self.path_search_list_generic(&st.elts, &names, true, true);
+        db_files.iter().enumerate()
+            .filter(|(i, p1)| !db_files.get(i + 1).is_some_and(|p2| p1.eq_ignore_ascii_case(p2) && sys::same_file(p1, p2)))
+            .map(|(_, p)| p.clone()).collect()
+    }
+
+    pub(crate) fn init_db_from_files(&mut self, unique: &[Vec<u8>]) -> Db {
         #[cfg(feature = "prof")]
         let _p = crate::prof::begin(&crate::prof::DB);
         let mut db = Db::default();
-        let Some(st) = self.init_format(format::KPSE_DB_FORMAT) else { return db };
-        let names = [b"ls-r".to_vec(), b"ls-R".to_vec()];
-        let db_files = self.path_search_list_generic(&st.elts, &names, true, true);
-        let unique: Vec<_> = db_files.iter().enumerate()
-            .filter(|(i, p1)| !db_files.get(i + 1).is_some_and(|p2| p1.eq_ignore_ascii_case(p2) && sys::same_file(p1, p2)))
-            .map(|(_, p)| p).collect();
         for file in unique {
             sys::note(file);
             let Ok(mut f) = std::fs::File::open(&*sys::path_of(file)) else { continue };
@@ -201,14 +227,16 @@ impl Kpse {
     }
 
     pub fn in_database_tree(&self, path: &[u8]) -> bool { self.index.as_ref().is_some_and(|ix| ix.in_database_tree(path)) }
+    pub fn db_roots(&self) -> &[Vec<u8>] { self.index.as_ref().map_or(&[], |ix| ix.db_roots()) }
     pub fn database_files(&mut self) -> Vec<Vec<u8>> { self.ensure_db(); self.index.as_ref().map_or_else(Vec::new, |ix| ix.database_files()) }
     pub(crate) fn ensure_db(&mut self) { if self.db_state == crate::DbState::NotLoaded { self.ensure_cnf(); } }
     pub(crate) fn db_usable(&self) -> bool { self.index.as_ref().is_some_and(|ix| ix.usable) }
-    fn db_relevant(&self, path_elt: &[u8]) -> bool { self.index.as_ref().is_some_and(|ix| ix.relevant(path_elt)) }
+    pub(crate) fn db_relevant(&self, path_elt: &[u8]) -> bool { self.index.as_ref().is_some_and(|ix| ix.relevant(path_elt)) }
 
     pub(crate) fn db_insert(&mut self, fname: &[u8]) {
         let base = xbasename(fname);
         self.db_added.push((fold_key(&fname[..fname.len() - base.len()]), fold_key(base)));
+        self.lookup_gen += 1;
     }
 
     fn alias_list(&self, name: &[u8]) -> &[Vec<u8>] {
@@ -257,6 +285,7 @@ impl Kpse {
         Some(ret)
     }
 
+    #[allow(dead_code)]
     pub(crate) fn db_search_list(&mut self, names: &[Vec<u8>], path_elt: &[u8], all: bool) -> Option<Vec<Vec<u8>>> {
         self.ensure_db();
         if self.db_state != crate::DbState::Ready || !self.db_usable() || !self.db_relevant(path_elt) { return None; }
@@ -268,6 +297,142 @@ impl Kpse {
             self.index_rebuild(); ret.clear(); let _ = self.db_list_folded(names, path_elt, all, &mut ret);
         }
         Some(ret)
+    }
+
+    pub(crate) fn db_prepare_list(&mut self, names: &[Vec<u8>]) -> Option<Vec<DbNameCand>> {
+        self.ensure_db();
+        if self.db_state != crate::DbState::Ready || !self.db_usable() { return None; }
+        if self.db_dir_cache_gen != self.db_gen {
+            self.db_dir_cache.clear();
+            self.db_dir_cache_gen = self.db_gen;
+        }
+        let mut out = Vec::new();
+        if self.db_collect_cands(names, &mut out).is_err() {
+            self.index_rebuild();
+            self.db_dir_cache.clear();
+            self.db_dir_cache_gen = self.db_gen;
+            out.clear();
+            let _ = self.db_collect_cands(names, &mut out);
+        }
+        Some(out)
+    }
+
+    fn db_collect_cands(&mut self, names: &[Vec<u8>], out: &mut Vec<DbNameCand>) -> Result<(), Corrupt> {
+        let Some(ix) = &self.index else { return Ok(()) };
+        for full in names {
+            if absolute_p(full, true) { continue; }
+            let (sub, base): (&[u8], &[u8]) = match full.iter().rposition(|&c| c == b'/') {
+                Some(i) if i != 0 => (&full[..i], &full[i + 1..]),
+                _ => (b"", &full[..]),
+            };
+            let extra = match &self.alias {
+                Some(t) => if !DOSISH { t.get(base).map_or(&[][..], Vec::as_slice) } else { t.get(&fold_key(base)).map_or(&[][..], Vec::as_slice) },
+                None => &[],
+            };
+            for ctry in std::iter::once(base).chain(extra.iter().map(Vec::as_slice)) {
+                let dir_ids = if let Some(cached) = self.db_dir_cache.get(ctry) {
+                    cached.clone()
+                } else {
+                    let mut ids = Vec::new();
+                    if !DOSISH { ix.dirs_of(ctry, &mut ids)?; } else { ix.dirs_of(&fold_key(ctry), &mut ids)?; }
+                    if self.db_dir_cache.len() < 4096 {
+                        self.db_dir_cache.insert(ctry.to_vec(), ids.clone());
+                    }
+                    ids
+                };
+                let mut added_dirs = Vec::new();
+                if !self.db_added.is_empty() {
+                    for (idx, (_, n)) in self.db_added.iter().enumerate() {
+                        if file_str_eq(n, ctry) { added_dirs.push(idx); }
+                    }
+                }
+                if !dir_ids.is_empty() || !added_dirs.is_empty() {
+                    out.push(DbNameCand {
+                        sub: sub.to_vec(),
+                        base: base.to_vec(),
+                        ctry: ctry.to_vec(),
+                        dir_ids,
+                        added_dirs,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn db_search_prepared(&mut self, cands: &[DbNameCand], names: &[Vec<u8>], elt: &crate::search::Elt, all: bool) -> Option<Vec<Vec<u8>>> {
+        if !self.db_elt_relevant(elt) { return None; }
+        let mut ret = Vec::new();
+        if !cands.is_empty() {
+            match self.db_search_prepared_inner(cands, elt, all, &mut ret) {
+                Ok(true) => return Some(ret),
+                Ok(false) => {}
+                Err(Corrupt) => {
+                    self.index_rebuild();
+                    self.db_dir_cache.clear();
+                    self.db_dir_cache_gen = self.db_gen;
+                    ret.clear();
+                    if let Some(rebuilt) = self.db_prepare_list(names) {
+                        if self.db_search_prepared_inner(&rebuilt, elt, all, &mut ret).unwrap_or(false) {
+                            return Some(ret);
+                        }
+                    }
+                }
+            }
+        }
+        if ret.is_empty() && self.db_casefold && self.casefold_on() && self.db_list_folded(names, &elt.text, all, &mut ret).is_err() {
+            self.index_rebuild(); ret.clear(); let _ = self.db_list_folded(names, &elt.text, all, &mut ret);
+        }
+        Some(ret)
+    }
+
+    fn db_search_prepared_inner(&self, cands: &[DbNameCand], elt: &crate::search::Elt, all: bool, ret: &mut Vec<Vec<u8>>) -> Result<bool, Corrupt> {
+        let Some(ix) = &self.index else { return Ok(false) };
+        let mut scratch_path = Vec::new();
+        let mut scratch_file = Vec::new();
+        for cand in cands {
+            let path: &[u8] = if cand.sub.is_empty() {
+                &elt.text
+            } else {
+                scratch_path.clear();
+                scratch_path.extend_from_slice(&elt.text);
+                scratch_path.push(b'/');
+                scratch_path.extend_from_slice(&cand.sub);
+                &scratch_path
+            };
+            let extra = self.alias_list(&cand.base);
+            let mut try_dir = |dir: &[u8]| -> bool {
+                scratch_file.clear();
+                scratch_file.extend_from_slice(dir);
+                scratch_file.extend_from_slice(&cand.ctry);
+                if match_elt(&scratch_file, path) {
+                    let found = if readable_file(&mut scratch_file) {
+                        Some(std::mem::take(&mut scratch_file))
+                    } else {
+                        extra.iter().find_map(|a| {
+                            let mut atry = Vec::with_capacity(dir.len() + a.len());
+                            atry.extend_from_slice(dir);
+                            atry.extend_from_slice(a);
+                            readable_file(&mut atry).then_some(atry)
+                        })
+                    };
+                    if let Some(f) = found {
+                        ret.push(f);
+                        if !all { return true; }
+                    }
+                }
+                false
+            };
+            for &d in &cand.dir_ids {
+                let dir = ix.dir(d)?;
+                if try_dir(dir) { return Ok(true); }
+            }
+            for &idx in &cand.added_dirs {
+                let dir = &self.db_added[idx].0;
+                if try_dir(dir) { return Ok(true); }
+            }
+        }
+        Ok(false)
     }
 
     fn db_list_folded(&self, names: &[Vec<u8>], path_elt: &[u8], all: bool, ret: &mut Vec<Vec<u8>>) -> Result<(), Corrupt> {
